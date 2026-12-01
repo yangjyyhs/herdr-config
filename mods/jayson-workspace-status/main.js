@@ -644,7 +644,6 @@ export default class WorkspaceStatus extends View {
       // No agent count; only a warning when an agent is waiting for you.
       .when(needs > 0, el => el.child(div().flex_none().text_color(t.blocked).child(`${needs} needs you`)))
       .child(this.ticker(t))
-      .child(this.sysBlock(t))
-      .child(div().id("palette").text_color(t.dim).on_click(() => run("app.palette")).child(this.hint()));
+      .child(this.sysBlock(t));
   }
 }
