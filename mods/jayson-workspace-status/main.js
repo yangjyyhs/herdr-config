@@ -1,0 +1,446 @@
+// Status bar (Jayson): machine, branch, agents, and Claude plan usage with
+// reset times. Usage comes from ./claude-usage.sh every 5 minutes; the reset
+// countdown redraws once a minute.
+import { View, div, svg } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { spaces, panes, agents, theme, run, window, keys, exec, appHome, home, shared, setShared, openOverlay, closeOverlay, props, pickFolder } from "herdr";
+
+const POLL = 5 * 60 * 1000;
+// Repo ticker: git status every 30s, a quiet `git fetch` every 5 min (so "to pull"
+// is known). It scrolls left continuously. Which repos and how fast: shared
+// "ticker.config" { repos: [paths] | null (= repos of open spaces), speed (px/s) }.
+const REPO_STATUS = 30 * 1000, REPO_FETCH = 5 * 60 * 1000, TICK = 500;
+const TICKER_KEY = "ticker.config";
+const USAGE_KEY = "claude.usage"; // { usage, at }: the last fetch, for the details dialog
+// Taipei's live weather (Open-Meteo, free, no key; only these coordinates are sent)
+// picks the lo-fi window's scene: rain, snow or clear. Time stays on "oto" (the clock).
+const WEATHER_URL = "https://api.open-meteo.com/v1/forecast?latitude=25.0330&longitude=121.5654&current=weather_code&timezone=Asia%2FTaipei";
+function lofiWeather(code) {
+  const c = Number(code);
+  if ((c >= 71 && c <= 77) || c === 85 || c === 86) return "kar";
+  if ((c >= 51 && c <= 67) || (c >= 80 && c <= 82) || c >= 95) return "yagmur";
+  return "normal";
+}
+const GAP = 36; // space between repos in the ticker
+function tickerConfig() {
+  const c = shared(TICKER_KEY) ?? {};
+  const speed = Number(c.speed) > 0 ? Number(c.speed) : 25;
+  return { ...c, repos: Array.isArray(c.repos) ? c.repos : null, speed: Math.max(10, Math.min(200, speed)) };
+}
+
+// "## main...origin/main [ahead 1, behind 2]" and the changed-file lines after it.
+function parseStatus(out) {
+  const lines = out.split("\n").filter(Boolean);
+  const head = lines[0] ?? "";
+  const m = /^## (?:No commits yet on )?(.+?)(?:\.\.\.(\S+))?(?: \[(.*)\])?$/.exec(head);
+  const info = m?.[3] ?? "";
+  return {
+    branch: m?.[1] ?? "?",
+    upstream: Boolean(m?.[2]),
+    ahead: Number(/ahead (\d+)/.exec(info)?.[1] ?? 0),
+    behind: Number(/behind (\d+)/.exec(info)?.[1] ?? 0),
+    changes: lines.length - 1,
+  };
+}
+
+// claude-opus-5-5 → "Opus 5.5"; anything else as it is.
+function prettyModel(id) {
+  const m = /claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?/i.exec(id ?? "");
+  if (!m) return id ?? "";
+  return `${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()} ${m[2]}${m[3] ? "." + m[3] : ""}`;
+}
+const isClaude = (p) => p?.program?.key === "claude" || /claude/i.test(p?.program?.name ?? "");
+
+function untilText(iso, now) {
+  if (!iso) return "";
+  const ms = new Date(iso).getTime() - now;
+  if (!(ms > 0)) return "resetting";
+  const m = Math.floor(ms / 60000);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h${String(m % 60).padStart(2, "0")}m`;
+  return `${Math.floor(h / 24)}d${h % 24}h`;
+}
+
+function clock(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export default class WorkspaceStatus extends View {
+  init(_props, cx) {
+    if (props()?.config) { this.loadCandidates(cx); return; }
+    if (props()?.usage) { cx.timer.every(60000, (cx) => cx.notify()); return; }
+    // The model of the focused Claude Code terminal (else the last one focused).
+    this.model = null;
+    this.modelTerm = null;
+
+
+    this.usage = null;
+    this.error = null;
+    // Reuse the last fetch (kept in shared state) instead of asking again on every
+    // reload: the usage endpoint rate-limits.
+    const last = shared(USAGE_KEY);
+    if (last?.usage) { this.usage = last.usage; this.at = last.at; }
+    this.loading = !this.usage;
+    if (!last?.at || Date.now() - last.at > POLL) this.fetchUsage(cx);
+    cx.timer.every(POLL, (cx) => this.fetchUsage(cx));
+    cx.timer.every(60000, (cx) => cx.notify());
+    this.repos = {}; // repo top folder -> { name, space, branch, upstream, ahead, behind, changes }
+    // Local status first (instant), the network fetch a moment later.
+    this.refreshRepos(cx, false);
+    cx.timer.after(3000, (cx) => this.refreshRepos(cx, true));
+    cx.timer.every(REPO_STATUS, (cx) => this.refreshRepos(cx, false));
+    cx.timer.every(REPO_FETCH, (cx) => this.refreshRepos(cx, true));
+    // The lo-fi window (istanbul-lofi) follows Taipei's real weather.
+    this.syncWeather(cx);
+    cx.timer.every(15 * 60 * 1000, (cx) => this.syncWeather(cx));
+    // Scrolling: one copy of the repo line is stripW wide; each lap slides the strip
+    // left by stripW natively (a transition), then a fresh strip starts back at 0.
+    this.stripW = 0;
+    this.viewW = 0;
+    this.lap = 0;
+    this.moving = false;
+    this.gen = 0;
+    this.reposKey = JSON.stringify(tickerConfig().repos);
+    // Once: the user asked for a slower ticker; 40 px/s becomes 25.
+    if (!localStorage.getItem("speed.slowed")) {
+      localStorage.setItem("speed.slowed", "1");
+      if (tickerConfig().speed >= 40) setShared(TICKER_KEY, { ...(shared(TICKER_KEY) ?? {}), speed: 25 });
+    }
+    this.speed = tickerConfig().speed;
+    cx.timer.every(TICK, (cx) => {
+      const cfg = tickerConfig();
+      const key = JSON.stringify(cfg.repos);
+      if (key !== this.reposKey) { this.reposKey = key; this.refreshRepos(cx, true); }
+      if (cfg.speed !== this.speed) { this.speed = cfg.speed; this.restartScroll(cx); }
+    });
+  }
+
+  // Starts a lap: a new strip at 0, then (next frame) its target moves to -stripW.
+  restartScroll(cx) {
+    const gen = ++this.gen;
+    this.lap++;
+    this.moving = false;
+    cx.notify();
+    if (!this.stripW) return;
+    const duration = Math.round((this.stripW / this.speed) * 1000);
+    cx.timer.after(50, (cx) => {
+      if (gen !== this.gen) return;
+      this.moving = true;
+      cx.notify();
+      cx.timer.after(duration + 30, (cx) => { if (gen === this.gen) this.restartScroll(cx); });
+    });
+  }
+
+  syncWeather(cx) {
+    cx.spawn(async (cx) => {
+      try {
+        const j = await (await fetch(WEATHER_URL)).json();
+        const hava = lofiWeather(j.current?.weather_code);
+        if (shared("istanbul-lofi.hava") !== hava) setShared("istanbul-lofi.hava", hava);
+        if (shared("istanbul-lofi.zaman") !== "oto") setShared("istanbul-lofi.zaman", "oto");
+      } catch {}
+    });
+  }
+
+  // The folders open spaces are in (local only), each with a space there.
+  openDirs() {
+    const ps = panes();
+    const dirs = new Map();
+    for (const s of spaces()) {
+      if (s.machine) continue;
+      const tabs = new Set((s.tabs ?? []).map((x) => x.id));
+      const dir = ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
+      if (dir && !dirs.has(dir)) dirs.set(dir, s.id);
+    }
+    return dirs;
+  }
+
+  // The tracked repos' status (the chosen list, else the open spaces' repos), fetched first when asked.
+  refreshRepos(cx, fetch) {
+    if (this.repoBusy) return;
+    this.repoBusy = true;
+    cx.spawn(async (cx) => {
+      try {
+        const chosen = tickerConfig().repos;
+        const open = this.openDirs();
+        const dirs = chosen ? new Map(chosen.map((d) => [d, [...open].find(([o]) => o === d || o.startsWith(d + "/"))?.[1] ?? null])) : open;
+        const next = {};
+        for (const [dir, space] of dirs) {
+          try {
+            const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: dir, timeout: 5000 });
+            if (top.code !== 0) continue;
+            const root = top.stdout.trim();
+            if (next[root]) continue;
+            if (fetch) await exec("sh", ["-c", "GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' git fetch --quiet --no-tags 2>/dev/null; true"], { cwd: root, timeout: 30000 }).catch(() => null);
+            const st = await exec("git", ["status", "--porcelain=v1", "-b"], { cwd: root, timeout: 10000 });
+            if (st.code !== 0) continue;
+            next[root] = { name: root.split("/").pop(), space, ...parseStatus(st.stdout) };
+          } catch {}
+        }
+        this.repos = next;
+      } finally {
+        this.repoBusy = false;
+        cx.notify();
+      }
+    });
+  }
+
+  // The repo ticker: every repo's name, branch, pull?, commit?, scrolling left without
+  // stopping. Click: its settings.
+  ticker(t) {
+    const list = Object.values(this.repos).sort((a, b) => b.behind - a.behind || b.changes - a.changes || a.name.localeCompare(b.name));
+    const open = () => openOverlay({ mod: "jayson-workspace-status", kind: "dialog", width: 520, height: 500, props: { config: true } });
+    const pill = h_flex().id("repo-ticker").flex_1().min_w(0).h(24).pl(10).gap(8).items_center().rounded(6)
+      .bg(t.surface).border_1().border_color(t.border).text_size(13).cursor_pointer().overflow_hidden()
+      .hover((s) => s.bg(t.hover)).on_click(open)
+      .child(svg("mods/workspace-chrome/git-branch.svg").size(13).flex_none().text_color(t.dim));
+    if (!list.length) return pill.tooltip("Click to choose repos").child(div().text_color(t.dim).child("No repos tracked · click to choose"));
+    const seg = (text, color, bold) => div().flex_none().text_color(color).when(Boolean(bold), (el) => el.font_semibold()).child(text);
+    const item = (r) => {
+      const pull = !r.upstream ? seg("no remote", t.dim) : r.behind ? seg(`↓ ${r.behind} to pull`, t.ansi3, true) : seg("✓ no pull", t.ansi2);
+      const commit = r.changes ? seg(`● ${r.changes} to commit`, t.ansi1, true) : seg("✓ committed", t.ansi2);
+      return h_flex().flex_none().gap(8).items_center().pr(GAP)
+        .child(seg(r.name, t.foreground, true)).child(seg(r.branch, t.dim))
+        .child(seg("│", t.border)).child(pull)
+        .child(seg("│", t.border)).child(commit);
+    };
+    // Enough copies of the line to fill the view while one slides out.
+    const copies = Math.max(2, this.stripW ? Math.ceil(this.viewW / this.stripW) + 1 : 2);
+    const line = (k) => h_flex().flex_none().items_center().children(list.map(item))
+      .when(k === 0, (el) => el.id("ticker-line").on_size_change((size, cx) => {
+        if (Math.abs(size.width - this.stripW) > 1) { this.stripW = size.width; this.restartScroll(cx); }
+      }));
+    const W = this.stripW;
+    const strip = h_flex().id(`ticker-strip-${this.lap}`).absolute().top(0).bottom(0).items_center()
+      .left(this.moving && W ? -W : 0)
+      .transition("left", { duration: Math.max(100, Math.round((W / this.speed) * 1000)), easing: "linear" })
+      .children(Array.from({ length: copies }, (_, k) => line(k)));
+    return pill.tooltip("Click to choose repos and speed")
+      .child(div().id("ticker-view").relative().flex_1().min_w(0).h_full().overflow_hidden()
+        .on_size_change((size, cx) => { if (Math.abs(size.width - this.viewW) > 1) { this.viewW = size.width; cx.notify(); } })
+        .child(strip));
+  }
+
+  // ── Ticker settings popup ────────────────────────────────────
+  // Candidates: repos open in spaces, git repos in ~/Jayson_WorkSpace, and the chosen ones.
+  loadCandidates(cx) {
+    cx.spawn(async (cx) => {
+      const found = new Set();
+      try {
+        const r = await exec("sh", ["-c", 'for d in "$1" "$1"/*/; do d=${d%/}; [ -e "$d/.git" ] && echo "$d"; done; true', "scan", `${home()}/Jayson_WorkSpace`]);
+        r.stdout.split("\n").filter(Boolean).forEach((d) => found.add(d));
+      } catch {}
+      for (const [dir] of this.openDirs()) {
+        try {
+          const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: dir, timeout: 5000 });
+          if (top.code === 0) found.add(top.stdout.trim());
+        } catch {}
+      }
+      (tickerConfig().repos ?? []).forEach((d) => found.add(d));
+      this.candidates = [...found].sort((a, b) => a.split("/").pop().localeCompare(b.split("/").pop()));
+      this.defaults = new Set();
+      for (const [dir] of this.openDirs()) for (const c of this.candidates) if (dir === c || dir.startsWith(c + "/")) this.defaults.add(c);
+      cx.notify();
+    });
+  }
+
+  renderConfig(t) {
+    const cfg = tickerConfig();
+    const chosen = new Set(cfg.repos ?? [...(this.defaults ?? [])]);
+    const set = (patch) => setShared(TICKER_KEY, { ...cfg, ...patch });
+    const toggle = (d) => { chosen.has(d) ? chosen.delete(d) : chosen.add(d); set({ repos: [...chosen] }); };
+    const btn = (id, label, action, primary) => div().id(id).px(10).h(26).flex().items_center().rounded(6).text_size(12)
+      .bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
+      .cursor_pointer().hover((s) => s.opacity(0.85)).on_click(action).child(label);
+    const short = (p) => p.startsWith(home() + "/") ? "~" + p.slice(home().length) : p;
+    return v_flex().w_full().p(16).gap(10).bg(t.popover).text_color(t.foreground).text_size(13)
+      .child(h_flex().items_center().justify_between()
+        .child(div().text_size(14).font_semibold().child("Repo ticker"))
+        .child(btn("cfg-close", "Done", () => closeOverlay(props().overlay), true)))
+      .child(h_flex().gap(8).items_center()
+        .child(div().text_color(t.muted).child("Scroll speed"))
+        .child(btn("speed-down", "−", () => set({ speed: Math.max(10, cfg.speed - 10) })))
+        .child(div().w(64).text_center().font_semibold().child(`${cfg.speed} px/s`))
+        .child(btn("speed-up", "+", () => set({ speed: Math.min(200, cfg.speed + 10) })))
+        .child(div().text_size(11).text_color(t.dim).child("slower ← → faster")))
+      .child(h_flex().items_center().justify_between()
+        .child(div().text_color(t.muted).child(cfg.repos ? "Tracking the repos you chose" : "Tracking repos of open spaces"))
+        .when(Boolean(cfg.repos), (el) => el.child(btn("cfg-reset", "Use open spaces", () => set({ repos: null })))))
+      .child(v_flex().id("cfg-list").h(300).flex_none().overflow_y_scrollbar().gap(2).p(4).rounded(8).border_1().border_color(t.border)
+        .children((this.candidates ?? []).map((d) => {
+          const on = chosen.has(d);
+          return h_flex().id(`cfg-${d}`).h(30).px(8).gap(9).items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
+            .on_click(() => toggle(d))
+            .child(div().size(16).flex_none().rounded(4).border_1().border_color(on ? t.accent : t.input).bg(on ? t.accent : t.background)
+              .flex().items_center().justify_center().text_size(11).text_color(t.accent_foreground).child(on ? "✓" : ""))
+            .child(div().flex_none().font_medium().child(d.split("/").pop()))
+            .child(div().flex_1().min_w(0).truncate().text_right().text_size(11).text_color(t.dim).child(short(d)));
+        }))
+        .when(!this.candidates, (el) => el.child(div().p(8).text_color(t.dim).child("Looking for repos…"))))
+      .child(h_flex().justify_start()
+        .child(btn("cfg-add", "＋ Add a repo folder…", (_e, cx) => cx.spawn(async (cx) => {
+          const dir = await pickFolder({ prompt: "Track" }).catch(() => null);
+          if (!dir) return;
+          const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: dir, timeout: 5000 }).catch(() => null);
+          if (top?.code !== 0) { this.cfgNote = "That folder is not a git repo"; cx.notify(); return; }
+          const root = top.stdout.trim();
+          if (!this.candidates.includes(root)) this.candidates.push(root);
+          const c = tickerConfig();
+          setShared(TICKER_KEY, { ...c, repos: [...new Set([...(c.repos ?? [...(this.defaults ?? [])]), root])] });
+          this.cfgNote = null;
+          cx.notify();
+        }))))
+      .when(Boolean(this.cfgNote), (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(this.cfgNote)));
+  }
+
+  fetchUsage(cx) {
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("/bin/sh", [`${appHome()}/mods/jayson-workspace-status/claude-usage.sh`], { timeout: 20000 });
+        const j = JSON.parse(r.stdout.trim() || "{}");
+        if (j.error || !j.five_hour) { this.error = String(j.error ?? "no data"); }
+        else {
+          this.usage = j; this.error = null; this.at = Date.now();
+          // The details popup reads it from here.
+          setShared(USAGE_KEY, { usage: j, at: this.at });
+        }
+      } catch (e) {
+        this.error = "unavailable";
+      }
+      this.loading = false;
+      cx.notify();
+    });
+  }
+
+  hint() {
+    const mac = window()?.platform === "macos";
+    const mod = { cmd: mac ? "⌘" : "Ctrl+", ctrl: mac ? "⌃" : "Ctrl+", shift: mac ? "⇧" : "Shift+", alt: mac ? "⌥" : "Alt+", option: mac ? "⌥" : "Alt+" };
+    const b = keys().find((k) => k.section === "global" && k.action === "app.palette");
+    const parts = b && b.keys.endsWith("--") ? [...b.keys.slice(0, -2).split("-"), "-"] : b?.keys.split("-");
+    const key = parts && parts.map((p) => mod[p.toLowerCase()] ?? p.toUpperCase()).join("");
+    return key ? `${key}  commands` : "commands";
+  }
+
+  // One limit: label, a small bar, percent, and when it resets.
+  meter(t, id, label, w, now) {
+    if (!w) return null;
+    const pct = Math.max(0, Math.min(100, Math.round(Number(w.utilization ?? 0))));
+    // Always blue; only the percent turns red near the limit.
+    const BLUE = "#3b82f6", W = 44;
+    return h_flex().id(id).gap(5).items_center()
+      .tooltip(`${label} usage ${pct}% · resets ${clock(w.resets_at)}`)
+      .child(div().text_color(t.muted).child(label))
+      .child(div().relative().w(W).h(6).rounded(3).bg(BLUE + "33").overflow_hidden()
+        .child(div().absolute().left(0).top(0).h(6).rounded(3).w(Math.max(3, (W * pct) / 100)).bg(BLUE)))
+      .child(div().font_semibold().text_color(pct >= 80 ? t.blocked : t.foreground).child(`${pct}%`))
+      .child(div().text_color(t.dim).child(`↻ ${untilText(w.resets_at, now)}`));
+  }
+
+  // The bar shows the 5h limit only; a click opens every limit in detail.
+  usageBlock(t) {
+    const now = Date.now();
+    const head = h_flex().gap(5).items_center().child(div().size(6).rounded(3).bg("#d97757")).child(div().font_medium().text_color(t.muted).child("Claude"));
+    const box = h_flex().id("claude-usage").flex_none().gap(10).items_center().text_size(11.5).cursor_pointer()
+      .child(head);
+    if (this.loading && !this.usage) return box.child(div().text_color(t.dim).child("Loading…"));
+    if (!this.usage) return box.tooltip("Click to retry")
+      .on_click((_e, cx) => { this.loading = true; cx.notify(); this.fetchUsage(cx); })
+      .child(div().text_color(t.dim).child(`Usage: ${this.error}`));
+    return box.tooltip("Click for weekly usage and details")
+      // As tall as its content: header + footer, and one row per limit there is.
+      .on_click(() => {
+        const u = this.usage;
+        const rows = [u.five_hour, u.seven_day, u.seven_day_opus, u.seven_day_sonnet].filter(Boolean).length;
+        openOverlay({ mod: "jayson-workspace-status", kind: "dialog", width: 420, height: 100 + rows * 84, props: { usage: true } });
+      })
+      .child(this.meter(t, "u-5h", "5h", this.usage.five_hour, now));
+  }
+
+  // ── Usage details dialog ─────────────────────────────────────
+  usageRow(t, label, w, now) {
+    if (!w) return null;
+    const pct = Math.max(0, Math.min(100, Math.round(Number(w.utilization ?? 0))));
+    const BLUE = "#3b82f6";
+    return v_flex().gap(6).py(8).border_b(1).border_color(t.border)
+      .child(h_flex().items_center().justify_between()
+        .child(div().font_semibold().child(label))
+        .child(div().font_semibold().text_size(15).text_color(pct >= 80 ? t.blocked : t.foreground).child(`${pct}%`)))
+      .child(div().relative().w(388).h(8).rounded(4).bg(BLUE + "33").overflow_hidden()
+        .child(div().absolute().left(0).top(0).bottom(0).rounded(4).w(Math.max(4, (388 * pct) / 100)).bg(BLUE)))
+      .child(h_flex().items_center().justify_between().text_size(11.5).text_color(t.dim)
+        .child(div().child(`${100 - pct}% left`))
+        .child(div().child(`resets in ${untilText(w.resets_at, now)} · ${clock(w.resets_at)}`)));
+  }
+
+  renderUsage(t) {
+    const s = shared(USAGE_KEY);
+    const u = s?.usage, now = Date.now();
+    const btn = (id, label, action, primary) => div().id(id).px(10).h(26).flex().items_center().rounded(6).text_size(12)
+      .bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
+      .cursor_pointer().hover((x) => x.opacity(0.85)).on_click(action).child(label);
+    return v_flex().w_full().p(16).gap(4).bg(t.popover).text_color(t.foreground).text_size(13)
+      .child(h_flex().items_center().justify_between().pb(4)
+        .child(h_flex().gap(6).items_center().child(div().size(8).rounded(4).bg("#d97757")).child(div().text_size(14).font_semibold().child("Claude usage")))
+        .child(btn("usage-close", "Done", () => closeOverlay(props().overlay), true)))
+      .when(!u, (el) => el.child(div().py(10).text_color(t.dim).child("No usage data yet.")))
+      .when(Boolean(u), (el) => el
+        .children([["5-hour limit", u.five_hour], ["Weekly limit", u.seven_day], ["Weekly Opus limit", u.seven_day_opus], ["Weekly Sonnet limit", u.seven_day_sonnet]]
+          .filter(([, w]) => w).map(([label, w]) => this.usageRow(t, label, w, now))))
+      .child(h_flex().pt(8).items_center().justify_between().text_size(11.5).text_color(t.dim)
+        .child(div().child(s?.at ? `Updated ${clock(new Date(s.at).toISOString())} · refreshes every 5 min` : ""))
+        .child(btn("usage-refresh", this.refreshing ? "Refreshing…" : "Refresh", (_e, cx) => {
+          if (this.refreshing) return;
+          this.refreshing = true; cx.notify();
+          this.fetchUsage(cx);
+          cx.timer.after(1500, (cx) => { this.refreshing = false; cx.notify(); });
+        })));
+  }
+
+  refreshModel(cx) {
+    const ps = panes();
+    const p = ps.find((x) => x.focused && isClaude(x)) ?? ps.find((x) => x.terminal === this.modelTerm && isClaude(x));
+    if (!p?.terminal) return;
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("/bin/sh", [`${appHome()}/mods/jayson-workspace-status/claude-model.sh`, p.terminal, p.cwd ?? ""], { timeout: 5000 });
+        const id = r.stdout.trim();
+        if (id && (id !== this.model || p.terminal !== this.modelTerm)) {
+          this.model = id;
+          this.modelTerm = p.terminal;
+          cx.notify();
+        }
+      } catch {}
+    });
+  }
+
+  modelChip(t) {
+    if (!this.model) return null;
+    return h_flex().id("claude-model").flex_none().gap(6).items_center().px(7).h(18).rounded(5)
+      .bg("#d9775722").border_1().border_color("#d9775755")
+      .tooltip(`${this.model} · ${this.modelTerm}`)
+      .child(div().size(6).rounded(3).bg("#d97757"))
+      .child(div().text_color(t.foreground).font_medium().child(prettyModel(this.model)));
+  }
+
+  render() {
+    const t = theme();
+    if (props()?.config) return this.renderConfig(t);
+    if (props()?.usage) return this.renderUsage(t);
+    const space = spaces().find(s => s.active);
+    const list = agents();
+    const needs = list.filter(a => a.status === "blocked").length;
+    const label = (icon, text) => h_flex().gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
+    return h_flex().size_full().px(14).gap(16).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
+      .child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer"))
+      .when(Boolean(space?.branch), el => el.child(label("branch", space.branch)))
+      // No agent count; only a warning when an agent is waiting for you.
+      .when(needs > 0, el => el.child(div().flex_none().text_color(t.blocked).child(`${needs} needs you`)))
+      .child(this.ticker(t))
+      // Claude usage now lives in the Claude Code status line (~/.claude/statusline-model.sh); still fetched here.
+      .child(div().id("palette").text_color(t.dim).on_click(() => run("app.palette")).child(this.hint()));
+  }
+}

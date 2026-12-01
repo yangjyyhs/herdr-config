@@ -1,0 +1,17 @@
+# Only Jayson's own Herdr setup is tracked; everything Herdr writes itself is ignored.
+/*
+!/.gitignore
+!/README.md
+!/keys.json
+!/settings.json
+!/layouts/
+/layouts/*
+!/layouts/jayson.json
+!/mods/
+/mods/*
+!/mods/jayson-*/
+!/claude/
+# Rewritten by Herdr on every start
+gpui-kit.d.ts
+jsconfig.json
+.DS_Store
