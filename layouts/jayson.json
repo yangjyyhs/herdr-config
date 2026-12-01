@@ -123,33 +123,64 @@
           "type": "row",
           "children": [
             {
-              "id": "main",
-              "type": "block",
-              "content": {
-                "tab": "active",
-                "pane": {
-                  "header": {
-                    "content": {
-                      "mod": "jayson-pane"
-                    },
-                    "reveal": "always",
-                    "height": 30,
-                    "position": "top"
+              "id": "work-main",
+              "type": "column",
+              "gap": 8,
+              "children": [
+                {
+                  "id": "diff-stage",
+                  "type": "block",
+                  "hidden": true,
+                  "size": {
+                    "weight": 7
                   },
-                  "background": "background",
+                  "min": 120,
+                  "radius": 10,
                   "border": {
                     "width": 1,
                     "color": "border"
                   },
-                  "focus": {
-                    "width": 2,
-                    "color": "#4f97cf"
+                  "content": {
+                    "mod": "jayson-git",
+                    "props": {
+                      "stage": true
+                    }
+                  }
+                },
+                {
+                  "id": "main",
+                  "type": "block",
+                  "content": {
+                    "tab": "active",
+                    "pane": {
+                      "header": {
+                        "content": {
+                          "mod": "jayson-pane"
+                        },
+                        "reveal": "always",
+                        "height": 30,
+                        "position": "top"
+                      },
+                      "background": "background",
+                      "border": {
+                        "width": 1,
+                        "color": "border"
+                      },
+                      "focus": {
+                        "width": 2,
+                        "color": "#4f97cf"
+                      },
+                      "radius": 10,
+                      "gap": 8,
+                      "lone": true
+                    }
                   },
-                  "radius": 10,
-                  "gap": 8,
-                  "lone": true
+                  "size": {
+                    "weight": 3
+                  },
+                  "min": 90
                 }
-              }
+              ]
             },
             {
               "id": "panel",

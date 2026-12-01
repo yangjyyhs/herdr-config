@@ -46,6 +46,14 @@ export default class FileEditor extends View {
     this.findInput.on("focus", (_e, cx) => { this.findFocused = true; cx.notify(); });
     this.findInput.on("blur", (_e, cx) => { this.findFocused = false; cx.notify(); });
     this.load(props()?.file, cx);
+    // The code editor (gpui-component Input) binds cmd-f to its own search deep in the
+    // focus path, so keys.json and on_key_down never see it. Bindings in the same
+    // contexts, installed later, take precedence; on_action on the root catches them.
+    cx.bind_keys(["Input", "Editor", "JaysonEditor"].flatMap((context) => [
+      { keystroke: "cmd-f", action: "jayson-editor-find", context },
+      { keystroke: "cmd-g", action: "jayson-editor-find-next", context },
+      { keystroke: "cmd-shift-g", action: "jayson-editor-find-prev", context },
+    ]));
     // Keys while this pane has the keyboard (keys.json "mod:jayson-editor").
     cx.spawn(async (cx) => {
       for (;;) {
@@ -257,7 +265,10 @@ export default class FileEditor extends View {
     const btn = (id, label, on, action) => div().id(id).px(10).h(24).flex().items_center().rounded(6).text_size(12)
       .bg(on ? t.solid : t.raised).text_color(on ? t.solid_foreground : t.muted)
       .cursor_pointer().hover((s) => s.opacity(0.85)).on_click(action).child(label);
-    return v_flex().id("editor").track_focus(this.handle).size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
+    return v_flex().id("editor").key_context("JaysonEditor").track_focus(this.handle).size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
+      .on_action("jayson-editor-find", (_e, cx) => { this.openFind(); cx.notify(); })
+      .on_action("jayson-editor-find-next", (_e, cx) => { this.findOpen ? this.step(1) : this.openFind(); cx.notify(); })
+      .on_action("jayson-editor-find-prev", (_e, cx) => { this.findOpen ? this.step(-1) : this.openFind(); cx.notify(); })
       .on_key_down((e, cx) => {
         const mod = e.modifiers.platform || e.modifiers.control;
         if (mod && e.key === "s") { cx.stop_propagation(); this.save(cx); }

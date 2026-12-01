@@ -5,6 +5,7 @@
 //   { confirm: {...}} the "Discard changes?" dialog
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, v_virtual_list } from "gpui-base";
+import { tokens, SYNTAX } from "./highlight.js";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, run, shared, setShared, props, openOverlay, closeOverlay, home } from "herdr";
 
 // Reads write nothing under .git (no index refresh or lock, no fsmonitor cookie):
@@ -122,7 +123,7 @@ export default class Git extends View {
   init(_props, cx) {
     const p = props() ?? {};
     if (p.confirm) { this.role = "confirm"; this.handle = cx.focus_handle(); this.handle.focus(); return; }
-    if (p.diff) { this.role = "diff"; this.initDiff(p.diff, cx); return; }
+    if (p.diff || p.stage) { this.role = "diff"; this.stage = Boolean(p.stage); this.initDiff(p.diff ?? null, cx); return; }
     this.role = "panel";
     this.staged = []; this.changes = []; this.merge = []; this.info = {}; this.collapsed = {};
     this.message = ""; this.root = null; this.on = null; this.hover = null; this.ping = shared("jayson-git.ping");
@@ -274,33 +275,21 @@ export default class Git extends View {
 
   openDiff(file) {
     const diff = { root: this.root, on: this.on, path: file.path, orig: file.orig ?? null, staged: Boolean(file.staged), untracked: Boolean(file.untracked), conflict: Boolean(file.conflict), letter: file.letter };
-    const tab = focused()?.tab;
-    const open = panes().find((p) => p.mod === "jayson-git" && p.tab === tab);
-    // New diff pane: split the terminal down, then the pane moves itself up
-    // (see initDiff), so it reads: before | after on top, the terminal below.
-    setShared("jayson-git.diff", { tab, diff, at: Date.now(), above: !open });
-    if (open) run("pane.focus", { pane: open.pane });
-    else {
-      const term = panes().find((p) => p.tab === tab && p.focused && p.terminal) ?? panes().find((p) => p.tab === tab && p.terminal);
-      run("pane.split", { direction: "down", ...(term ? { pane: term.pane } : {}), mod: "jayson-git", props: { diff } });
-    }
+    // The layout's "diff-stage" block (above the terminals) shows it: its size is a
+    // layout weight (diff 7 : terminals 3 by default) and Herdr keeps your drag.
+    setShared("jayson-git.diff", { tab: null, diff, at: Date.now() });
+    run("layout.show", { id: "diff-stage" });
   }
 
   // ---------- diff pane ----------
 
   initDiff(diff, cx) {
-    this.tab = focused()?.tab; this.rows = []; this.width = 300;
+    // Every diff view follows the last file clicked (tab null).
+    this.tab = null; this.rows = []; this.width = 300;
     const s = shared("jayson-git.diff");
     this.at = 0;
-    if (s && s.tab === this.tab && s.diff) { this.at = s.at; diff = s.diff; }
-    // Just opened below the terminal: swap up once, so the terminal sits underneath.
-    if (s?.above && s.tab === this.tab) {
-      setShared("jayson-git.diff", { ...s, above: false });
-      cx.timer.after(120, () => {
-        const me = panes().find((p) => p.mod === "jayson-git" && p.tab === this.tab);
-        if (me) run("pane.swap", { pane: me.pane, direction: "up" });
-      });
-    }
+    if (s?.diff) { this.at = s.at; diff = s.diff; }
+    if (!diff) { this.loadingDiff = false; this.diff = {}; this.diffError = "Click a changed file in Source Control."; return; }
     this.loadDiff(diff, cx);
   }
 
@@ -336,7 +325,7 @@ export default class Git extends View {
 
   renderDiff(cx) {
     const s = shared("jayson-git.diff");
-    if (s && s.tab === this.tab && s.at > this.at && s.diff) { this.at = s.at; this.loadDiff(s.diff, cx); }
+    if (s && s.at > this.at && s.diff) { this.at = s.at; this.loadDiff(s.diff, cx); }
     const t = theme(), d = this.diff ?? {};
     const add = this.rows.filter((r) => r.kind === "+").length, del = this.rows.filter((r) => r.kind === "-").length;
     const row = ({ kind, a, b, text }) => {
@@ -356,7 +345,8 @@ export default class Git extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(`${d.orig ? d.orig + " → " : ""}${d.path ?? ""}`))
         .child(div().text_size(11).text_color(t.dim).child(d.untracked ? "Untracked" : d.staged ? "Staged" : d.conflict ? "Conflict" : "Working Tree"))
         .child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`))
-        .child(div().id("diff-reload").px(6).rounded(5).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.loadDiff(this.diff, cx)).child("⟳")))
+        .child(div().id("diff-reload").px(6).rounded(5).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.loadDiff(this.diff, cx)).child("⟳"))
+        .when(this.stage, (e) => e.child(div().id("diff-close").px(6).rounded(5).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => run("layout.hide", { id: "diff-stage" })).child("✕"))))
       .child(this.sideBySide(t, d));
   }
 
@@ -373,7 +363,9 @@ export default class Git extends View {
         .child(div().w(3).h_full().flex_none().when(Boolean(tint), (e) => e.bg(tint)))
         .child(div().w(38).pr(6).flex_none().text_right().text_color(tint ?? t.dim).child(s.n === undefined ? "" : String(s.n)))
         .child(div().w(14).flex_none().text_color(tint ?? t.dim).child(s.kind === "-" ? "−" : s.kind === "+" ? "+" : ""))
-        .child(div().flex_1().min_w(0).truncate().text_color(s.kind ? t.foreground : t.muted).child(s.text));
+        // Code in IDE colors; unchanged lines a little dimmer.
+        .child(h_flex().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().when(!s.kind, (e) => e.opacity(0.78))
+          .children(tokens(s.text, d.path).map((k) => div().flex_none().whitespace_nowrap().text_color(SYNTAX[k.kind] ?? t.foreground).when(k.kind === "comment", (e) => e.italic()).child(k.text))));
     };
     const row = (p) => {
       if (p.hunk !== undefined) return div().w_full().h(20).px(12).flex_none().flex().items_center().truncate().bg(t.raised).text_color(t.dim).child(p.hunk);

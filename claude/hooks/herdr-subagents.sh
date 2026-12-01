@@ -6,9 +6,13 @@
 ev="$1"
 t=$(printf '%s' "$HC_TERMINAL_ID" | tr -cd 'A-Za-z0-9_-')
 [ -n "$t" ] || exit 0  # not running inside Herdr
-d="$HOME/.local/state/claude-subagents/$t"
-mkdir -p "$d" || exit 0
 in=$(cat)
+# Kept by session, not by terminal: a resumed or pre-warmed Claude Code keeps an old
+# terminal's HC_TERMINAL_ID. Herdr maps the session to its terminal (the hidden
+# "sid:" on the status line).
+s=$(printf '%s' "$in" | jq -r '.session_id // empty' 2>/dev/null | tr -cd '0-9a-f-')
+if [ -n "$s" ]; then d="$HOME/.local/state/claude-subagents/sid-$s"; else d="$HOME/.local/state/claude-subagents/$t"; fi
+mkdir -p "$d" || exit 0
 id=$(printf '%s' "$in" | jq -r '.agent_id // empty' 2>/dev/null | tr -cd 'A-Za-z0-9_-')
 
 case "$ev" in

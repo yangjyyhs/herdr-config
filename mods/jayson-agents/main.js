@@ -193,7 +193,7 @@ export default class Agents extends View {
   openSubview(k) {
     const id = k.address.slice(`cc-${k.parentAddr}-`.length);
     openOverlay({ mod: "jayson-agents", kind: "window", key: `sub-${id}`, width: 560, height: 460,
-      props: { subview: { parent: k.parentAddr, id, desc: k.desc || k.type || "Subagent", type: k.type, started: k.started } } });
+      props: { subview: { parent: k.parentAddr, dir: k.dir ?? k.parentAddr, sid: k.sid ?? null, id, desc: k.desc || k.type || "Subagent", type: k.type, started: k.started } } });
   }
 
   initSubview(cx) {
@@ -210,7 +210,10 @@ export default class Agents extends View {
     const s = props().subview;
     cx.spawn(async (cx) => {
       try {
-        const tp = ((await readTextFile(`${home()}/.local/state/claude-subagents/${s.parent}/.transcript`)) ?? "").trim();
+        // The parent's transcript: by session id when known, else the hook's per-terminal note.
+        const tp = s.sid
+          ? (await exec("sh", ["-c", 'ls -- "$1"/.claude/projects/*/"$2".jsonl 2>/dev/null | head -n 1', "tp", home(), s.sid])).stdout.trim()
+          : ((await readTextFile(`${home()}/.local/state/claude-subagents/${s.dir ?? s.parent}/.transcript`)) ?? "").trim();
         const file = `${tp.replace(/\.jsonl$/, "")}/subagents/agent-${s.id}.jsonl`;
         const r = await exec("tail", ["-n", "80", file], { timeout: 5000 });
         const steps = [];
@@ -229,7 +232,7 @@ export default class Agents extends View {
           }
         }
         // Still running while the hook keeps its record.
-        this.subDone = (await readTextFile(`${home()}/.local/state/claude-subagents/${s.parent}/${s.id}.json`)) == null;
+        this.subDone = (await readTextFile(`${home()}/.local/state/claude-subagents/${s.dir ?? s.parent}/${s.id}.json`)) == null;
         const changed = JSON.stringify(steps.slice(-60)) !== JSON.stringify(this.steps);
         this.steps = steps.slice(-60);
         this.subError = r.code === 0 ? null : "No activity yet.";
@@ -323,9 +326,12 @@ export default class Agents extends View {
   claudeKids(all, addr) {
     if (addr.includes("/")) return [];
     const parent = all.find((x) => x.address === addr);
-    return (this.claudeSubs[addr] ?? []).map((s) => ({
+    // The hook files subagents by session ("sid-<id>"); older records by terminal.
+    const sid = this.sids?.[addr];
+    const dir = sid && this.claudeSubs[`sid-${sid}`] ? `sid-${sid}` : addr;
+    return (this.claudeSubs[dir] ?? []).map((s) => ({
       address: `cc-${addr}-${s.id}`, claude: true, parentAddr: addr, state: "live", status: "working",
-      program: parent?.program, desc: s.desc, type: s.type, started: s.started, cwd: parent?.cwd,
+      program: parent?.program, desc: s.desc, type: s.type, started: s.started, cwd: parent?.cwd, dir, sid,
     }));
   }
 
@@ -473,24 +479,28 @@ export default class Agents extends View {
     this.scanningModes = true;
     const cwds = new Map(panes().map((p) => [p.pane, p.cwd]));
     cx.spawn(async (cx) => {
-      const next = {}, models = {}, titles = {};
+      const next = {}, models = {}, titles = {}, sids = {};
       for (const a of list) {
+        let sid = "";
         try {
           const r = await hc(["read", a.address]);
           const mode = r.code === 0 ? Agents.modeOf(r.stdout) : null;
           if (mode) next[a.address] = mode;
+          // Which conversation runs here: the hidden "sid:" our status line prints.
+          sid = r.code === 0 ? (/sid:([0-9a-f-]{36})/.exec(r.stdout)?.[1] ?? "") : "";
+          if (sid) sids[a.address] = sid;
         } catch {}
         // The model its last answer used (follows /model), from its transcript.
         try {
-          const r = await exec("/bin/sh", [`${appHome()}/mods/jayson-workspace-status/claude-model.sh`, a.address, cwds.get(a.pane) ?? ""], { timeout: 5000 });
+          const r = await exec("/bin/sh", [`${appHome()}/mods/jayson-workspace-status/claude-model.sh`, a.address, cwds.get(a.pane) ?? "", sid], { timeout: 5000 });
           const [id, title] = r.stdout.split("\n").map((s) => s.trim());
           if (id) models[a.address] = id;
           if (title) titles[a.address] = title;
         } catch {}
       }
       this.scanningModes = false;
-      if (JSON.stringify(next) !== JSON.stringify(this.modes) || JSON.stringify(models) !== JSON.stringify(this.models) || JSON.stringify(titles) !== JSON.stringify(this.titles)) {
-        this.modes = next; this.models = models; this.titles = titles; cx.notify();
+      if (JSON.stringify(next) !== JSON.stringify(this.modes) || JSON.stringify(models) !== JSON.stringify(this.models) || JSON.stringify(titles) !== JSON.stringify(this.titles) || JSON.stringify(sids) !== JSON.stringify(this.sids)) {
+        this.modes = next; this.models = models; this.titles = titles; this.sids = sids; cx.notify();
       }
     });
   }
