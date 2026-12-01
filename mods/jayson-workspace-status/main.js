@@ -22,6 +22,20 @@ function lofiWeather(code) {
   return "normal";
 }
 const GAP = 36; // space between repos in the ticker
+
+// Every git repo under the home folder (a few levels deep), skipping folders that are
+// big or not yours (Library, caches, node_modules, virtualenvs, the Trash, plugins …).
+// Takes well under a second; cached in shared "ticker.scan" { at, repos }.
+const SCAN_KEY = "ticker.scan";
+const SCAN_EVERY = 10 * 60 * 1000;
+const SKIP = ["Library", ".Trash", "node_modules", ".cache", ".venv", "venv", ".npm", ".cargo", ".rustup", ".local", "Applications",
+  ".conda", ".mamba", "google-cloud-sdk", ".cursor", ".vscode", "Pictures", "Movies", "Music", ".ollama", ".gradle", ".m2", "Pods",
+  ".pnpm-store", "__pycache__", "plugins", ".grokbot", ".gemini", ".jdks", ".Trashes"];
+async function scanHomeRepos() {
+  const prune = SKIP.map((n) => `-name '${n}'`).join(" -o ");
+  const r = await exec("sh", ["-c", `find "$1" -maxdepth 6 \\( ${prune} \\) -prune -o -name .git -print -prune 2>/dev/null | sed 's|/\\.git$||' | sort`, "scan", home()], { timeout: 20000 });
+  return r.stdout.split("\n").filter(Boolean);
+}
 function tickerConfig() {
   const c = shared(TICKER_KEY) ?? {};
   const speed = Number(c.speed) > 0 ? Number(c.speed) : 25;
@@ -142,6 +156,8 @@ export default class WorkspaceStatus extends View {
     cx.timer.every(60000, (cx) => cx.notify());
     this.repos = {}; // repo top folder -> { name, space, branch, upstream, ahead, behind, changes }
     // Local status first (instant), the network fetch a moment later.
+    this.scanRepos(cx);
+    cx.timer.every(SCAN_EVERY, (cx) => this.scanRepos(cx));
     this.refreshRepos(cx, false);
     cx.timer.after(3000, (cx) => this.refreshRepos(cx, true));
     cx.timer.every(REPO_STATUS, (cx) => this.refreshRepos(cx, false));
@@ -212,6 +228,18 @@ export default class WorkspaceStatus extends View {
   }
 
   // The tracked repos' status (the chosen list, else the open spaces' repos), fetched first when asked.
+  // Find every repo under the home folder; when the list changes, the ticker follows.
+  scanRepos(cx) {
+    cx.spawn(async (cx) => {
+      try {
+        const repos = await scanHomeRepos();
+        const before = JSON.stringify(shared(SCAN_KEY)?.repos ?? []);
+        setShared(SCAN_KEY, { at: Date.now(), repos });
+        if (JSON.stringify(repos) !== before) { this.repoBusy = false; this.refreshRepos(cx, false); }
+      } catch {}
+    });
+  }
+
   refreshRepos(cx, fetch) {
     if (this.repoBusy) return;
     this.repoBusy = true;
@@ -219,7 +247,10 @@ export default class WorkspaceStatus extends View {
       try {
         const chosen = tickerConfig().repos;
         const open = this.openDirs();
-        const dirs = chosen ? new Map(chosen.map((d) => [d, [...open].find(([o]) => o === d || o.startsWith(d + "/"))?.[1] ?? null])) : open;
+        // Auto (no choice made): every repo the home scan found, plus whatever is open in a space.
+        const scanned = shared(SCAN_KEY)?.repos ?? [];
+        const dirs = chosen ? new Map(chosen.map((d) => [d, [...open].find(([o]) => o === d || o.startsWith(d + "/"))?.[1] ?? null]))
+          : new Map([...open, ...scanned.filter((d) => ![...open.keys()].some((o) => o === d || o.startsWith(d + "/"))).map((d) => [d, null])]);
         const next = {};
         for (const [dir, space] of dirs) {
           try {
@@ -363,13 +394,12 @@ export default class WorkspaceStatus extends View {
   }
 
   // ── Ticker settings popup ────────────────────────────────────
-  // Candidates: repos open in spaces, git repos in ~/Jayson_WorkSpace, and the chosen ones.
+  // Candidates: every repo under the home folder, repos open in spaces, and the chosen ones.
   loadCandidates(cx) {
     cx.spawn(async (cx) => {
       const found = new Set();
       try {
-        const r = await exec("sh", ["-c", 'for d in "$1" "$1"/*/; do d=${d%/}; [ -e "$d/.git" ] && echo "$d"; done; true', "scan", `${home()}/Jayson_WorkSpace`]);
-        r.stdout.split("\n").filter(Boolean).forEach((d) => found.add(d));
+        (await scanHomeRepos()).forEach((d) => found.add(d));
       } catch {}
       for (const [dir] of this.openDirs()) {
         try {
