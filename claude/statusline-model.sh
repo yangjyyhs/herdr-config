@@ -9,9 +9,9 @@ cache="$HOME/.config/herdr-app/shared.json"
 usage=""
 [ -f "$cache" ] && usage=$(jq -r -f "$HOME/.claude/statusline-usage.jq" "$cache" 2>/dev/null)
 line=""
-[ -n "$name" ] && line=$(printf '\033[38;2;217;119;87m◆ %s\033[0m' "$name")
+[ -n "$name" ] && line=$(printf '\033[38;2;217;119;87m◆\033[0m \033[38;5;250m%s\033[0m' "$name")
 if [ -n "$usage" ]; then
-  [ -n "$line" ] && line="$line   \033[38;5;244m│\033[0m   "
+  [ -n "$line" ] && line="$line   "
   line="$line$usage"
 fi
 [ -n "$line" ] && printf "%b\n" "$line"
