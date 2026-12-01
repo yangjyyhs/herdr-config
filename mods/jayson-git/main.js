@@ -6,7 +6,17 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, v_virtual_list } from "gpui-base";
 import { tokens, SYNTAX } from "./highlight.js";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, run, shared, setShared, props, openOverlay, closeOverlay, home } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, run, shared, setShared, props, openOverlay, closeOverlay, home, layout } from "herdr";
+
+// Open diffs per space: { spaceId: { diff, at } }.
+const OPEN_KEY = "jayson-git.open";
+const openDiffs = () => shared(OPEN_KEY) ?? {};
+const activeSpace = () => spaces().find((s) => s.active)?.id ?? null;
+function findNode(node, id) {
+  if (node?.id === id) return node;
+  for (const c of node?.children ?? []) { const f = findNode(c, id); if (f) return f; }
+  return null;
+}
 
 // Reads write nothing under .git (no index refresh or lock, no fsmonitor cookie):
 // the folder watch would see it, and every refresh would start the next one.
@@ -123,7 +133,7 @@ export default class Git extends View {
   init(_props, cx) {
     const p = props() ?? {};
     if (p.confirm) { this.role = "confirm"; this.handle = cx.focus_handle(); this.handle.focus(); return; }
-    if (p.diff || p.stage) { this.role = "diff"; this.stage = Boolean(p.stage); this.initDiff(p.diff ?? null, cx); return; }
+    if (p.diff || p.stage) { this.role = "diff"; this.isStage = Boolean(p.stage); this.initDiff(p.diff ?? null, cx); return; }
     this.role = "panel";
     this.staged = []; this.changes = []; this.merge = []; this.info = {}; this.collapsed = {};
     this.message = ""; this.root = null; this.on = null; this.hover = null; this.ping = shared("jayson-git.ping");
@@ -319,20 +329,46 @@ export default class Git extends View {
     const diff = { root: this.root, on: this.on, path: file.path, orig: file.orig ?? null, staged: Boolean(file.staged), untracked: Boolean(file.untracked), conflict: Boolean(file.conflict), letter: file.letter };
     // The layout's "diff-stage" block (above the terminals) shows it: its size is a
     // layout weight (diff 7 : terminals 3 by default) and Herdr keeps your drag.
-    setShared("jayson-git.diff", { tab: null, diff, at: Date.now() });
+    // Each space keeps its own open diff (shared "jayson-git.open": space -> {diff, at});
+    // the stage shows the active space's and hides itself where there is none.
+    const space = activeSpace();
+    if (!space) return;
+    setShared(OPEN_KEY, { ...openDiffs(), [space]: { diff, at: Date.now() } });
     run("layout.show", { id: "diff-stage" });
   }
 
   // ---------- diff pane ----------
 
   initDiff(diff, cx) {
-    // Every diff view follows the last file clicked (tab null).
-    this.tab = null; this.rows = []; this.width = 300;
-    const s = shared("jayson-git.diff");
-    this.at = 0;
-    if (s?.diff) { this.at = s.at; diff = s.diff; }
+    this.rows = []; this.width = 300; this.at = 0; this.shownFor = null;
+    if (this.isStage) {
+      // Follow space switches: show this space's diff, or hide the stage.
+      this.syncStage(cx);
+      cx.timer.every(300, (cx) => this.syncStage(cx));
+      return;
+    }
     if (!diff) { this.loadingDiff = false; this.diff = {}; this.diffError = "Click a changed file in Source Control."; return; }
     this.loadDiff(diff, cx);
+  }
+
+  syncStage(cx) {
+    const space = activeSpace();
+    // Forget diffs of spaces that are gone.
+    const all = openDiffs(), live = new Set(spaces().map((s) => s.id));
+    if (Object.keys(all).some((k) => !live.has(k))) setShared(OPEN_KEY, Object.fromEntries(Object.entries(all).filter(([k]) => live.has(k))));
+    const want = space ? all[space] : null;
+    const hidden = Boolean(findNode(layout(), "diff-stage")?.hidden);
+    if (want) {
+      if (hidden) run("layout.show", { id: "diff-stage" });
+      if (this.shownFor !== space || want.at !== this.at) { this.shownFor = space; this.at = want.at; this.loadDiff(want.diff, cx); }
+    } else if (!hidden) run("layout.hide", { id: "diff-stage" });
+  }
+
+  closeStage() {
+    const space = activeSpace(), all = { ...openDiffs() };
+    if (space) delete all[space];
+    setShared(OPEN_KEY, all);
+    run("layout.hide", { id: "diff-stage" });
   }
 
   loadDiff(d, cx) {
@@ -366,8 +402,6 @@ export default class Git extends View {
   }
 
   renderDiff(cx) {
-    const s = shared("jayson-git.diff");
-    if (s && s.at > this.at && s.diff) { this.at = s.at; this.loadDiff(s.diff, cx); }
     const t = theme(), d = this.diff ?? {};
     const add = this.rows.filter((r) => r.kind === "+").length, del = this.rows.filter((r) => r.kind === "-").length;
     const row = ({ kind, a, b, text }) => {
@@ -388,7 +422,7 @@ export default class Git extends View {
         .child(div().text_size(11).text_color(t.dim).child(d.untracked ? "Untracked" : d.staged ? "Staged" : d.conflict ? "Conflict" : "Working Tree"))
         .child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`))
         .child(div().id("diff-reload").px(6).rounded(5).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.loadDiff(this.diff, cx)).child("⟳"))
-        .when(this.stage, (e) => e.child(div().id("diff-close").px(6).rounded(5).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => run("layout.hide", { id: "diff-stage" })).child("✕"))))
+        .when(this.isStage, (e) => e.child(div().id("diff-close").px(6).rounded(5).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.closeStage()).child("✕"))))
       .child(this.sideBySide(t, d));
   }
 
