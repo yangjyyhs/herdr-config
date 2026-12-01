@@ -3,7 +3,7 @@
 // countdown redraws once a minute.
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { spaces, panes, agents, theme, run, window, keys, exec, appHome, home, shared, setShared, openOverlay, closeOverlay, props, pickFolder, readTextFile, writeTextFile } from "herdr";
+import { spaces, panes, agents, theme, run, window, keys, exec, appHome, home, shared, setShared, openOverlay, closeOverlay, props, pickFolder } from "herdr";
 
 const POLL = 5 * 60 * 1000;
 // Repo ticker: git status every 30s, a quiet `git fetch` every 5 min (so "to pull"
@@ -14,17 +14,13 @@ const TICKER_KEY = "ticker.config";
 const USAGE_KEY = "claude.usage"; // { usage, at }: the last fetch, for the details dialog
 // Taipei's live weather (Open-Meteo, free, no key; only these coordinates are sent)
 // picks the lo-fi window's scene: rain, snow or clear. Time stays on "oto" (the clock).
-const WEATHER_URL = "https://api.open-meteo.com/v1/forecast?latitude=25.0330&longitude=121.5654&current=weather_code,is_day,cloud_cover&timezone=Asia%2FTaipei";
-// The sea-window background (backgrounds/sea-<name>.jpg) for Taipei's weather now.
-function seaWeather(code, isDay, cloud) {
+const WEATHER_URL = "https://api.open-meteo.com/v1/forecast?latitude=25.0330&longitude=121.5654&current=weather_code&timezone=Asia%2FTaipei";
+function lofiWeather(code) {
   const c = Number(code);
-  if ((c >= 71 && c <= 77) || c === 85 || c === 86) return "snow";
-  if ((c >= 51 && c <= 67) || (c >= 80 && c <= 82) || c >= 95) return "rain";
-  if (Number(isDay) === 0) return "night";
-  if (c === 3 || c === 45 || c === 48 || Number(cloud) >= 75) return "cloudy";
-  return "clear";
+  if ((c >= 71 && c <= 77) || c === 85 || c === 86) return "kar";
+  if ((c >= 51 && c <= 67) || (c >= 80 && c <= 82) || c >= 95) return "yagmur";
+  return "normal";
 }
-const LAYOUT_FILE = "layouts/jayson.json";
 const GAP = 36; // space between repos in the ticker
 function tickerConfig() {
   const c = shared(TICKER_KEY) ?? {};
@@ -143,18 +139,9 @@ export default class WorkspaceStatus extends View {
     cx.spawn(async (cx) => {
       try {
         const j = await (await fetch(WEATHER_URL)).json();
-        const cur = j.current ?? {};
-        const name = shared("sea.force") || seaWeather(cur.weather_code, cur.is_day, cur.cloud_cover);
-        if (shared("sea.weather") !== name) setShared("sea.weather", name);
-        // Swap the layout's background only when it changes: the file is the layout.
-        const path = `${appHome()}/${LAYOUT_FILE}`;
-        const text = await readTextFile(path);
-        const tree = JSON.parse(text);
-        const image = `backgrounds/sea-${name}.jpg`;
-        if (tree.background?.image !== image) {
-          tree.background = { image, fit: "cover" };
-          await writeTextFile(path, JSON.stringify(tree, null, 2) + "\n", text);
-        }
+        const hava = lofiWeather(j.current?.weather_code);
+        if (shared("istanbul-lofi.hava") !== hava) setShared("istanbul-lofi.hava", hava);
+        if (shared("istanbul-lofi.zaman") !== "oto") setShared("istanbul-lofi.zaman", "oto");
       } catch {}
     });
   }
