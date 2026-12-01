@@ -260,6 +260,48 @@ export default class Git extends View {
     });
   }
 
+  // ✨ AI Summary: Claude (your Claude Code login, `claude -p`, Haiku) reads what you're
+  // about to commit (staged, else everything) plus the last few subjects for style,
+  // and writes the commit message into the box. No tools, no saved session, no hooks.
+  summarize(cx) {
+    if (!this.root || this.summarizing) return;
+    if (this.on) return this.flash("AI Summary works on this computer's repos only", cx, "error");
+    if (!this.staged.length && !this.changes.length && !this.merge.length) return this.flash("Nothing to summarize", cx, "info");
+    this.summarizing = true;
+    cx.notify();
+    const mode = this.staged.length ? "staged" : "all";
+    const script = String.raw`
+      g="$1"; c="$2"; mode="$3"
+      {
+        echo "Recent commit subjects (match their style and language):"; "$g" log -5 --format='- %s' 2>/dev/null; echo
+        if [ "$mode" = staged ]; then
+          echo "Staged changes:"; "$g" diff --cached --stat; echo; "$g" diff --cached --no-color --no-ext-diff
+        else
+          echo "All changes (nothing staged; they will all be committed):"; "$g" diff HEAD --stat 2>/dev/null; echo
+          "$g" diff HEAD --no-color --no-ext-diff 2>/dev/null
+          "$g" ls-files --others --exclude-standard | head -n 40 | while IFS= read -r f; do
+            echo; echo "New file: $f"; head -c 4000 -- "$f" 2>/dev/null; echo
+          done
+        fi
+      } | head -c 60000 | "$c" -p --model haiku --tools "" --no-session-persistence --setting-sources "" \
+        "Write the git commit message for these changes. First line: a concise imperative subject (max 72 characters). If the change has several parts, add a blank line and 1-4 short '- ' bullets. Follow the language and conventions of the recent subjects. Output ONLY the commit message: no quotes, no code fences, no preamble." 2>/dev/null`;
+    cx.spawn(async (cx) => {
+      try {
+        const claude = await exec("sh", ["-c", 'command -v claude || echo "$1/.local/bin/claude"', "c", home()]);
+        const r = await exec("sh", ["-c", script, "sum", gitBin ?? "git", claude.stdout.trim() || "claude", mode], { cwd: this.root, timeout: 120000 });
+        const msg = r.stdout.replace(/^```[a-z]*\n?|```\s*$/g, "").trim();
+        if (r.code !== 0 || !msg) throw new Error(r.stderr?.trim() || "Claude returned nothing (is Claude Code logged in?)");
+        this.input.set_value(msg);
+        this.message = msg;
+        this.flash(`✨ Summarized ${mode === "staged" ? "staged" : "all"} changes`, cx, "info");
+      } catch (e) {
+        this.flash(`AI Summary failed: ${String(e.message ?? e).slice(0, 160)}`, cx, "error");
+      }
+      this.summarizing = false;
+      cx.notify();
+    });
+  }
+
   pull(cx) { this.act("Pull", [this.netGit(["pull", "--no-edit"])], cx); }
   push(cx) {
     const i = this.info;
@@ -526,7 +568,17 @@ export default class Git extends View {
       .child(div().id("git-message").w_full().px(8).py(6).rounded(7).border_1().border_color(this.typing ? t.accent : t.input).bg(t.surface).cursor_text()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_key_down((e, cx) => { if (e.keystroke === "cmd-enter" || e.keystroke === "ctrl-enter") { cx.stop_propagation(); this.commit(cx); } })
-        .child(Textarea.new(this.input).w_full().text_size(13).text_color(t.foreground)))
+        .child(h_flex().w_full().items_start().gap(4)
+          .child(div().flex_1().min_w(0).child(Textarea.new(this.input).w_full().text_size(13).text_color(t.foreground)))
+          // ✨ AI Summary (writes the message from the diff)
+          .child(div().id("git-ai").flex_none().h(22).px(5).flex().items_center().gap(3).rounded(5).text_size(12)
+            .tooltip(this.summarizing ? "Writing the commit message…" : "AI Summary: write the commit message from your changes")
+            .text_color(this.summarizing ? t.accent : t.muted)
+            .when(!this.summarizing, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)))
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click((_e, cx) => { cx.stop_propagation(); this.summarize(cx); })
+            .when(this.summarizing, (e) => e.child(div().text_size(11).frames(["·", "✢", "✳", "✶", "✻", "✽"], 150).child("✻")))
+            .when(!this.summarizing, (e) => e.child("✨")))))
       .child(h_flex().id("git-main").w_full().h(30).items_center().justify_center().rounded(7).text_size(13).font_semibold()
         .bg(disabled ? t.raised : t.accent).text_color(disabled ? t.dim : t.accent_foreground)
         .when(!disabled, (e) => e.cursor_pointer().hover((s) => s.opacity(0.88)).on_click((_e, cx) => action(cx)))
