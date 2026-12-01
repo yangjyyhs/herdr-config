@@ -36,9 +36,10 @@ async function scanHomeRepos() {
   const r = await exec("sh", ["-c", `find "$1" -maxdepth 6 \\( ${prune} \\) -prune -o -name .git -print -prune 2>/dev/null | sed 's|/\\.git$||' | sort`, "scan", home()], { timeout: 20000 });
   return r.stdout.split("\n").filter(Boolean);
 }
-// One look for every item on the status bar, the same as the repo ticker's pill:
-// 24px tall, rounded 6, surface fill, a border, 13px text.
-const chip = (t, el) => el.flex_none().h(24).px(10).gap(6).items_center().rounded(6).bg(t.surface).border_1().border_color(t.border).text_size(13);
+// The status bar's buttons (Claude Usage, the repo ticker, CPU/MEM/GPU): one look,
+// raised like a button: 24px, rounded 6, raised fill, a clear border, blue on hover.
+const chip = (t, el) => el.flex_none().h(24).px(10).gap(6).items_center().rounded(6).bg(t.raised).border_1().border_color(t.input).shadow_xs().text_size(13).cursor_pointer()
+  .hover((s) => s.bg(t.hover).border_color(t.accent));
 function tickerConfig() {
   const c = shared(TICKER_KEY) ?? {};
   const speed = Number(c.speed) > 0 ? Number(c.speed) : 25;
@@ -283,8 +284,8 @@ export default class WorkspaceStatus extends View {
   ticker(t) {
     const list = Object.values(this.repos).sort((a, b) => b.behind - a.behind || b.changes - a.changes || a.name.localeCompare(b.name));
     const open = () => openOverlay({ mod: "jayson-workspace-status", kind: "dialog", width: 520, height: 545, props: { config: true } });
-    const pill = h_flex().id("repo-ticker").flex_1().min_w(0).h(24).pl(10).gap(8).items_center().rounded(6)
-      .bg(t.surface).border_1().border_color(t.border).text_size(13).cursor_pointer().overflow_hidden()
+    const pill = chip(t, h_flex().id("repo-ticker")).flex_1().min_w(0).pl(10).pr(0).gap(8)
+      .overflow_hidden()
       .hover((s) => s.bg(t.hover)).on_click(open)
       .child(svg("mods/workspace-chrome/git-branch.svg").size(13).flex_none().text_color(t.dim));
     if (!list.length) return pill.tooltip("Click to choose repos").child(div().text_color(t.dim).child("No repos tracked · click to choose"));
@@ -636,7 +637,8 @@ export default class WorkspaceStatus extends View {
     const space = spaces().find(s => s.active);
     const list = agents();
     const needs = list.filter(a => a.status === "blocked").length;
-    const label = (icon, text) => chip(t, h_flex()).text_color(t.muted).child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
+    // Not clickable: plain text, no frame.
+    const label = (icon, text) => h_flex().flex_none().h(24).px(10).gap(6).items_center().text_size(13).text_color(t.dim).child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
     return h_flex().size_full().px(14).gap(0).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
       .child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer"))
       .child(this.usageBlock(t))
