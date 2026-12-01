@@ -60,6 +60,31 @@ function diffRows(lines) {
   });
 }
 
+// Side by side (Cursor/GitHub split view): each row is { L, R } where a side is
+// { n, text, kind: "" | "-" | "+" } or null (a filler opposite an extra line).
+// A run of removed lines followed by added lines is paired line by line.
+function splitRows(rows) {
+  const out = [];
+  let dels = [], adds = [];
+  const flush = () => {
+    for (let i = 0; i < Math.max(dels.length, adds.length); i++) {
+      const d = dels[i], a = adds[i];
+      out.push({ L: d ? { n: d.a, text: d.text, kind: "-" } : null, R: a ? { n: a.b, text: a.text, kind: "+" } : null, change: true });
+    }
+    dels = []; adds = [];
+  };
+  for (const r of rows) {
+    if (r.kind === "-") { if (adds.length) flush(); dels.push(r); continue; }
+    if (r.kind === "+") { adds.push(r); continue; }
+    flush();
+    if (r.kind === "@") out.push({ hunk: r.text });
+    else if (r.kind === " ") out.push({ L: { n: r.a, text: r.text, kind: "" }, R: { n: r.b, text: r.text, kind: "" } });
+    else out.push({ note: r.text });
+  }
+  flush();
+  return out;
+}
+
 // Porcelain v2: "1 XY ...8 fields... path", "2 XY ...9 fields... path\0orig", "u XY ...10... path", "? path".
 function parseStatus(out) {
   const f = out.split("\0"), info = { branch: null, upstream: null, ahead: 0, behind: 0, oid: null };
@@ -251,9 +276,14 @@ export default class Git extends View {
     const diff = { root: this.root, on: this.on, path: file.path, orig: file.orig ?? null, staged: Boolean(file.staged), untracked: Boolean(file.untracked), conflict: Boolean(file.conflict), letter: file.letter };
     const tab = focused()?.tab;
     const open = panes().find((p) => p.mod === "jayson-git" && p.tab === tab);
-    setShared("jayson-git.diff", { tab, diff, at: Date.now() });
+    // New diff pane: split the terminal down, then the pane moves itself up
+    // (see initDiff), so it reads: before | after on top, the terminal below.
+    setShared("jayson-git.diff", { tab, diff, at: Date.now(), above: !open });
     if (open) run("pane.focus", { pane: open.pane });
-    else run("pane.split", { direction: "right", mod: "jayson-git", props: { diff } });
+    else {
+      const term = panes().find((p) => p.tab === tab && p.focused && p.terminal) ?? panes().find((p) => p.tab === tab && p.terminal);
+      run("pane.split", { direction: "down", ...(term ? { pane: term.pane } : {}), mod: "jayson-git", props: { diff } });
+    }
   }
 
   // ---------- diff pane ----------
@@ -263,6 +293,14 @@ export default class Git extends View {
     const s = shared("jayson-git.diff");
     this.at = 0;
     if (s && s.tab === this.tab && s.diff) { this.at = s.at; diff = s.diff; }
+    // Just opened below the terminal: swap up once, so the terminal sits underneath.
+    if (s?.above && s.tab === this.tab) {
+      setShared("jayson-git.diff", { ...s, above: false });
+      cx.timer.after(120, () => {
+        const me = panes().find((p) => p.mod === "jayson-git" && p.tab === this.tab);
+        if (me) run("pane.swap", { pane: me.pane, direction: "up" });
+      });
+    }
     this.loadDiff(diff, cx);
   }
 
@@ -278,7 +316,8 @@ export default class Git extends View {
           else if (text.includes("\0")) lines = ["Binary file"];
           else { const ls = text.replace(/\n$/, "").split("\n"); lines = [`@@ -0,0 +1,${ls.length} @@ new file`, ...ls.slice(0, MAX_DIFF).map((l) => `+${l}`)]; }
         } else {
-          const args = [...READ, "diff", "--no-ext-diff", "--no-color", "-M", ...(d.staged ? ["--cached"] : []), "--", d.path, ...(d.orig ? [d.orig] : [])];
+          // Whole file as context, so both sides read as the full file (like Cursor).
+          const args = [...READ, "diff", "--no-ext-diff", "--no-color", "-M", "-U100000", ...(d.staged ? ["--cached"] : []), "--", d.path, ...(d.orig ? [d.orig] : [])];
           const r = await ok(args, { cwd: d.root, on: d.on });
           const all = r.stdout.replace(/\n$/, "").split("\n"), first = all.findIndex((l) => l.startsWith("@@"));
           lines = first < 0 ? [/Binary files/.test(r.stdout) ? "Binary file changed" : r.stdout.trim() ? all.filter((l) => !l.startsWith("diff --git") && !l.startsWith("index ")).join(" · ") || "No text changes" : "No changes"] : all.slice(first);
@@ -288,6 +327,7 @@ export default class Git extends View {
       const cut = lines.slice(0, MAX_DIFF).map((l) => l.length > 2000 ? l.slice(0, 2000) + "… (line truncated)" : l);
       if (lines.length > MAX_DIFF) cut.push(`… ${lines.length - MAX_DIFF} more lines not shown`);
       this.rows = diffRows(cut);
+      this.pairs = splitRows(this.rows);
       this.width = Math.max(300, ...this.rows.map((r) => (r.text.length + 1) * 7 + 90));
       this.loadingDiff = false;
       cx.notify();
@@ -317,11 +357,59 @@ export default class Git extends View {
         .child(div().text_size(11).text_color(t.dim).child(d.untracked ? "Untracked" : d.staged ? "Staged" : d.conflict ? "Conflict" : "Working Tree"))
         .child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`))
         .child(div().id("diff-reload").px(6).rounded(5).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.loadDiff(this.diff, cx)).child("⟳")))
+      .child(this.sideBySide(t, d));
+  }
+
+  // Before (left) | After (right), aligned; changed lines tinted, fillers striped,
+  // and a strip on the right edge marking where the changes are in the file.
+  sideBySide(t, d) {
+    const pairs = this.pairs ?? [];
+    const red = t.ansi1, green = t.ansi2;
+    const side = (s, right) => {
+      if (!s) return div().flex_1().min_w(0).h(20).bg(t.raised + "66");
+      const tint = s.kind === "-" ? red : s.kind === "+" ? green : null;
+      return h_flex().flex_1().min_w(0).h(20).items_center()
+        .when(Boolean(tint), (e) => e.bg(tint + "24"))
+        .child(div().w(3).h_full().flex_none().when(Boolean(tint), (e) => e.bg(tint)))
+        .child(div().w(38).pr(6).flex_none().text_right().text_color(tint ?? t.dim).child(s.n === undefined ? "" : String(s.n)))
+        .child(div().w(14).flex_none().text_color(tint ?? t.dim).child(s.kind === "-" ? "−" : s.kind === "+" ? "+" : ""))
+        .child(div().flex_1().min_w(0).truncate().text_color(s.kind ? t.foreground : t.muted).child(s.text));
+    };
+    const row = (p) => {
+      if (p.hunk !== undefined) return div().w_full().h(20).px(12).flex_none().flex().items_center().truncate().bg(t.raised).text_color(t.dim).child(p.hunk);
+      if (p.note !== undefined) return div().w_full().h(20).px(12).flex_none().flex().items_center().truncate().text_color(t.dim).child(p.note);
+      return h_flex().w_full().h(20).flex_none()
+        .child(side(p.L, false))
+        .child(div().w(1).h_full().flex_none().bg(t.border))
+        .child(side(p.R, true));
+    };
+    const labels = d.untracked ? ["Before · (new file)", "After · working tree"]
+      : d.staged ? ["Before · HEAD", "After · staged"] : ["Before · HEAD / staged", "After · working tree"];
+    // Overview ticks: one per run of changed rows, at its place in the file.
+    const ticks = [];
+    for (let i = 0; i < pairs.length; i++) {
+      if (!pairs[i].change) continue;
+      let j = i; while (j + 1 < pairs.length && pairs[j + 1].change) j++;
+      const kinds = pairs.slice(i, j + 1);
+      const color = kinds.some((p) => p.L) && kinds.some((p) => p.R) ? t.ansi3 : kinds.some((p) => p.R) ? green : red;
+      ticks.push({ top: i / Math.max(1, pairs.length), h: (j - i + 1) / Math.max(1, pairs.length), color });
+      i = j;
+      if (ticks.length > 300) break;
+    }
+    const changes = ticks.length;
+    return v_flex().flex_1().min_h(0)
+      .child(h_flex().h(24).flex_none().border_b(1).border_color(t.border).text_size(11).text_color(t.dim)
+        .child(div().flex_1().px(12).flex().items_center().child(labels[0]))
+        .child(div().w(1).h_full().bg(t.border))
+        .child(div().flex_1().px(12).flex().items_center().justify_between()
+          .child(labels[1]).child(div().text_color(t.ansi3).child(changes ? `${changes} change${changes > 1 ? "s" : ""}` : ""))))
       .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(12)
-        .child(div().id("git-diff-x").size_full().overflow_x_scrollbar()
-          .child(div().w_full().min_w(this.width).h_full().child(v_virtual_list("git-diff-rows", this.rows.length, 20, (i) => String(i),
-            (range) => this.rows.slice(range.start, range.end).map(row)).size_full())))
+        .child(div().absolute().top(0).bottom(0).left(0).right(10)
+          .child(v_virtual_list("git-diff-rows", pairs.length, 20, (i) => String(i),
+            (range) => pairs.slice(range.start, range.end).map(row)).size_full()))
         .child(Scrollbar.vertical("git-diff-rows").viewport_from_layout().absolute().inset_0())
+        .child(div().absolute().top(0).bottom(0).right(0).w(8).bg(t.raised + "88")
+          .children(ticks.map((k) => div().absolute().left(1).right(1).top(`${(k.top * 100).toFixed(2)}%`).h(`${Math.max(0.6, k.h * 100).toFixed(2)}%`).min_h(2).rounded(1).bg(k.color))))
         .when(this.loadingDiff || Boolean(this.diffError), (e) => e.child(div().absolute().top(8).px(12).text_color(this.diffError ? t.ansi1 : t.dim).child(this.diffError ?? "Loading diff…"))));
   }
 
