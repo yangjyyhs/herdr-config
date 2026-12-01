@@ -66,7 +66,10 @@
     "ctrl-9": "space.select:9"
   },
   "mod:jayson-editor": {
-    "cmd-s": "jayson-editor.save"
+    "cmd-s": "jayson-editor.save",
+    "cmd-f": "jayson-editor.find",
+    "cmd-g": "jayson-editor.find_next",
+    "cmd-shift-g": "jayson-editor.find_prev"
   },
   "terminal": {
     "cmd-f": "terminal.search",
@@ -79,5 +82,20 @@
     "cmd-left": "send:\u0001",
     "cmd-right": "send:\u0005",
     "cmd-backspace": "send:\u0015"
+  },
+  "layout:World-of-Codecraft": {
+    "ctrl-shift-j": {
+      "command": "layout.toggle",
+      "args": {
+        "id": "place"
+      }
+    },
+    "ctrl-shift-b": {
+      "command": "layout.toggle",
+      "args": {
+        "id": "gauche"
+      }
+    },
+    "ctrl-shift-i": "world-of-codecraft.mode"
   }
 }

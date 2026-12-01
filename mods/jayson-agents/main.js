@@ -1,8 +1,8 @@
 // Agents in grouped or priority views; parents take their most urgent sub-agent's place.
 
 import { View, div, image, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, home, exec, watchFolder, hc, appHome } from "herdr";
+import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
+import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, home, exec, watchFolder, hc, appHome, readTextFile } from "herdr";
 
 const SUBS_DIR = () => `${home()}/.local/state/claude-subagents`;
 
@@ -187,9 +187,88 @@ export default class Agents extends View {
         .child(button("ar-save", "Save", true, () => this.saveName())));
   }
 
+  // ── A Claude Code subagent's live view (a window; props { subview: {parent, id, desc, type, started} }).
+  // Claude Code's in-process subagents aren't terminals, so this reads the subagent's own
+  // transcript: <parent session>/subagents/agent-<id>.jsonl.
+  openSubview(k) {
+    const id = k.address.slice(`cc-${k.parentAddr}-`.length);
+    openOverlay({ mod: "jayson-agents", kind: "window", key: `sub-${id}`, width: 560, height: 460,
+      props: { subview: { parent: k.parentAddr, id, desc: k.desc || k.type || "Subagent", type: k.type, started: k.started } } });
+  }
+
+  initSubview(cx) {
+    this.steps = [];
+    this.subDone = false;
+    this.subScroll = ScrollHandle.new();
+    this.readSubview(cx);
+    cx.timer.every(2000, (cx) => this.readSubview(cx));
+  }
+
+  readSubview(cx) {
+    if (this.subReading) return;
+    this.subReading = true;
+    const s = props().subview;
+    cx.spawn(async (cx) => {
+      try {
+        const tp = ((await readTextFile(`${home()}/.local/state/claude-subagents/${s.parent}/.transcript`)) ?? "").trim();
+        const file = `${tp.replace(/\.jsonl$/, "")}/subagents/agent-${s.id}.jsonl`;
+        const r = await exec("tail", ["-n", "80", file], { timeout: 5000 });
+        const steps = [];
+        const short = (v, n = 140) => { const x = String(v ?? "").replace(/\s+/g, " ").trim(); return x.length > n ? x.slice(0, n - 1) + "…" : x; };
+        for (const line of r.stdout.split("\n")) {
+          let e; try { e = JSON.parse(line); } catch { continue; }
+          const content = e.message?.content;
+          if (!Array.isArray(content)) continue;
+          for (const c of content) {
+            if (e.type === "assistant" && c.type === "text" && c.text?.trim()) steps.push({ kind: "say", text: short(c.text, 400) });
+            else if (e.type === "assistant" && c.type === "tool_use") {
+              const i = c.input ?? {};
+              const what = i.description || i.command || i.file_path || i.pattern || i.path || i.url || i.query || "";
+              steps.push({ kind: "tool", name: c.name, text: short(what) });
+            } else if (e.type === "user" && c.type === "tool_result" && c.is_error) steps.push({ kind: "err", text: short(Array.isArray(c.content) ? c.content.map((x) => x.text ?? "").join(" ") : c.content) });
+          }
+        }
+        // Still running while the hook keeps its record.
+        this.subDone = (await readTextFile(`${home()}/.local/state/claude-subagents/${s.parent}/${s.id}.json`)) == null;
+        const changed = JSON.stringify(steps.slice(-60)) !== JSON.stringify(this.steps);
+        this.steps = steps.slice(-60);
+        this.subError = r.code === 0 ? null : "No activity yet.";
+        if (changed && this.steps.length) this.subScroll.scroll_to_item(this.steps.length - 1);
+      } catch { this.subError = "Can't read this subagent's log."; }
+      this.subReading = false;
+      cx.notify();
+    });
+  }
+
+
+  renderSubview(t) {
+    const p = props(), s = p.subview;
+    const mins = s.started ? Math.max(0, Math.floor((Date.now() / 1000 - s.started) / 60)) : null;
+    const tone = { tool: t.accent, say: t.foreground, err: t.blocked };
+    const btn = (id, label, action) => div().id(id).px(10).h(26).flex().items_center().rounded(6).text_size(12)
+      .bg(t.raised).border_1().border_color(t.input).text_color(t.foreground).cursor_pointer()
+      .hover((x) => x.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(action).child(label);
+    const rows = this.steps.map((st, i) => h_flex().id(`st-${i}`).flex_none().gap(8).items_start().py(3).text_size(12)
+      .child(div().flex_none().w(16).text_color(tone[st.kind]).child(st.kind === "tool" ? "▸" : st.kind === "err" ? "!" : "✦"))
+      .when(st.kind === "tool", (el) => el.child(div().flex_none().font_semibold().text_color(t.accent).child(st.name)))
+      .child(div().flex_1().min_w(0).text_color(st.kind === "say" ? t.foreground : t.muted).child(st.text)));
+    return v_flex().size_full().min_h(0).bg(t.popover).text_color(t.foreground)
+      .child(h_flex().h(44).px(14).gap(10).items_center().border_b(1).border_color(t.border).flex_none()
+        .child(this.subDone ? svg("icons/claude.svg").size(14).text_color(CLAUDE_ORANGE) : babyClaude({}))
+        .child(v_flex().flex_1().min_w(0)
+          .child(div().truncate().text_size(13.5).font_semibold().child(s.desc))
+          .child(div().text_size(11).text_color(t.dim).child([s.type, mins != null ? `${mins}m` : null, this.subDone ? "finished" : "running"].filter(Boolean).join(" · "))))
+        .child(btn("sv-parent", "Go to parent", () => { run("pane.focus", { terminal: s.parent }); }))
+        .child(btn("sv-close", "✕", () => closeOverlay(p.overlay))))
+      .child(v_flex().id("sv-list").flex_1().min_h(0).px(14).py(8).overflow_y_scrollbar().track_scroll(this.subScroll)
+        .when(!rows.length, (el) => el.child(div().text_size(12).text_color(t.dim).child(this.subError ?? "Loading…")))
+        .children(rows));
+  }
+
   init(_props, cx) {
     if (props()?.sortMenu) return;
     if (props()?.rename) { this.initRename(cx); return; }
+    if (props()?.subview) { this.initSubview(cx); return; }
     this.folded = new Set();
     // Each agent's last state and when it changed (ms), kept across restarts.
     this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}");
@@ -357,7 +436,7 @@ export default class Agents extends View {
       .text_size(12.5)
       .when(on, (el) => el.bg(t.raised))
       .hover((s) => s.bg(t.hover))
-      .on_click(() => (k.claude ? run("pane.focus", { terminal: k.parentAddr }) : this.listed.has(k.address) ? run("pane.focus", { terminal: k.address }) : this.peek(k.address)))
+      .on_click(() => (k.claude ? this.openSubview(k) : this.listed.has(k.address) ? run("pane.focus", { terminal: k.address }) : this.peek(k.address)))
       .children(s.lines.map(l => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(l), el => el.border_l(1.5).border_color(t.input))
         .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
@@ -508,6 +587,7 @@ export default class Agents extends View {
     const t = theme();
     if (props()?.sortMenu) return this.sortMenu(t);
     if (props()?.rename) return this.renderRename(t);
+    if (props()?.subview) return this.renderSubview(t);
     const collapsed = narrow();
     const sort = sortOf();
     let list = agents();

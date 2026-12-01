@@ -73,15 +73,35 @@
     },
     {
       "id": "tree",
-      "type": "block",
+      "type": "stack",
       "size": {
         "px": 250
       },
       "min": 160,
       "max": 520,
-      "content": {
-        "mod": "jayson-files"
-      }
+      "header": {
+        "content": {
+          "mod": "jayson-sidetabs"
+        },
+        "height": 38
+      },
+      "children": [
+        {
+          "id": "tree-files",
+          "type": "block",
+          "content": {
+            "mod": "jayson-files"
+          }
+        },
+        {
+          "id": "tree-git",
+          "type": "block",
+          "content": {
+            "mod": "jayson-git"
+          }
+        }
+      ],
+      "active": "tree-files"
     },
     {
       "id": "work",

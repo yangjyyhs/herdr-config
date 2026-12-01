@@ -43,6 +43,33 @@ function parseStatus(out) {
   };
 }
 
+// ── System stats (./sysinfo.sh: "key<TAB>value" lines) ──────────
+const SYS_POLL = 5000, SYS_DETAIL_POLL = 3000;
+function parseSys(out) {
+  const s = { top_cpu: [], top_mem: [] };
+  for (const line of out.split("\n")) {
+    const [k, ...v] = line.split("\t");
+    if (!k || !v.length) continue;
+    if (k === "top_cpu" || k === "top_mem") s[k].push({ cpu: Number(v[0]), rss: Number(v[1]) * 1024, name: v.slice(2).join("\t") });
+    else if (k === "swap") s.swap = { total: v[0], used: v[1] };
+    else s[k] = v.length === 1 ? v[0] : v;
+  }
+  const n = (x) => (x === undefined || x === "" || isNaN(Number(x)) ? null : Number(x));
+  s.cpu = n(s.cpu); s.gpu = n(s.gpu);
+  s.mem_used = n(s.mem_used); s.mem_total = n(s.mem_total);
+  s.mem = s.mem_used != null && s.mem_total ? Math.round((s.mem_used / s.mem_total) * 100) : null;
+  return s;
+}
+function readSys(full) {
+  return exec("/bin/sh", [`${appHome()}/mods/jayson-workspace-status/sysinfo.sh`, ...(full ? ["full"] : [])], { timeout: 10000 })
+    .then((r) => parseSys(r.stdout));
+}
+const pctColor = (t, p) => (p == null ? t.dim : p >= 80 ? t.ansi1 : p >= 50 ? t.ansi3 : t.ansi2);
+const gb = (b) => (b == null ? "–" : `${(b / 1024 ** 3).toFixed(1)} GB`);
+const mb = (b) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : `${Math.round(b / 1024 ** 2)} MB`);
+// "3072.00M" → "3.0 GB"
+const swapText = (x) => { const m = /^([\d.]+)M$/.exec(x ?? ""); return m ? gb(Number(m[1]) * 1024 ** 2) : (x ?? "–"); };
+
 // claude-opus-5-5 → "Opus 5.5"; anything else as it is.
 function prettyModel(id) {
   const m = /claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?/i.exec(id ?? "");
@@ -73,6 +100,18 @@ export default class WorkspaceStatus extends View {
   init(_props, cx) {
     if (props()?.config) { this.loadCandidates(cx); return; }
     if (props()?.usage) { cx.timer.every(60000, (cx) => cx.notify()); return; }
+    if (props()?.sysinfo) {
+      this.sysFull = null;
+      this.focus = cx.focus_handle();
+      this.focus.focus();
+      this.pollSys(cx, true);
+      cx.timer.every(SYS_DETAIL_POLL, (cx) => this.pollSys(cx, true));
+      return;
+    }
+    // CPU / MEM / GPU right of the ticker; redraws only when a percent changes.
+    this.sys = null;
+    this.pollSys(cx, false);
+    cx.timer.every(SYS_POLL, (cx) => this.pollSys(cx, false));
     // The model of the focused Claude Code terminal (else the last one focused).
     this.model = null;
     this.modelTerm = null;
@@ -223,6 +262,91 @@ export default class WorkspaceStatus extends View {
       .child(div().id("ticker-view").relative().flex_1().min_w(0).h_full().overflow_hidden()
         .on_size_change((size, cx) => { if (Math.abs(size.width - this.viewW) > 1) { this.viewW = size.width; cx.notify(); } })
         .child(strip));
+  }
+
+  // ── System stats ─────────────────────────────────────────────
+  pollSys(cx, full) {
+    if (this.sysBusy) return;
+    this.sysBusy = true;
+    cx.spawn(async (cx) => {
+      try {
+        const s = await readSys(full);
+        if (full) { this.sysFull = s; this.sysAt = Date.now(); cx.notify(); }
+        else {
+          const prev = this.sys;
+          this.sys = s;
+          if (!prev || prev.cpu !== s.cpu || prev.mem !== s.mem || prev.gpu !== s.gpu) cx.notify();
+        }
+      } catch {} finally { this.sysBusy = false; }
+    });
+  }
+
+  // "CPU 23%  MEM 61%  GPU 12%": plain text, the percent colored by load. Click: details.
+  sysBlock(t) {
+    const s = this.sys;
+    const stat = (label, p) => h_flex().flex_none().gap(4).items_center()
+      .child(div().text_color(t.dim).child(label))
+      .child(div().font_medium().text_color(pctColor(t, p)).child(p == null ? "–" : `${p}%`));
+    return h_flex().id("sys-stats").flex_none().gap(10).items_center().px(4).rounded(4).cursor_pointer()
+      .hover((x) => x.bg(t.hover))
+      .tooltip(s ? `Memory ${gb(s.mem_used)} of ${gb(s.mem_total)} · click for details` : "Click for system details")
+      .on_click(() => openOverlay({ mod: "jayson-workspace-status", kind: "dialog", width: 560, height: 600, props: { sysinfo: true } }))
+      .child(stat("CPU", s?.cpu ?? null))
+      .child(stat("MEM", s?.mem ?? null))
+      .child(stat("GPU", s?.gpu ?? null));
+  }
+
+  // ── System details dialog ────────────────────────────────────
+  renderSys(t) {
+    const s = this.sysFull;
+    const btn = (id, label, action, primary) => div().id(id).px(10).h(26).flex().items_center().rounded(6).text_size(12)
+      .bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
+      .cursor_pointer().hover((x) => x.opacity(0.85)).on_click(action).child(label);
+    const close = () => closeOverlay(props().overlay);
+    const bar = (p) => div().relative().w_full().h(4).rounded(2).bg(t.border).overflow_hidden()
+      .child(div().absolute().left(0).top(0).bottom(0).rounded(2).w(`${Math.max(0, Math.min(100, p ?? 0))}%`).bg(pctColor(t, p)));
+    const kv = (k, v, color) => h_flex().justify_between().items_center().text_size(12)
+      .child(div().text_color(t.muted).child(k))
+      .child(div().text_color(color ?? t.foreground).child(v));
+    const section = (title, p, sub, rows) => v_flex().gap(6).py(10).border_b(1).border_color(t.border)
+      .child(h_flex().items_center().justify_between()
+        .child(h_flex().gap(8).items_baseline()
+          .child(div().font_semibold().child(title))
+          .child(div().text_size(11.5).text_color(t.dim).child(sub ?? "")))
+        .child(div().font_semibold().text_size(15).text_color(pctColor(t, p)).child(p == null ? "–" : `${p}%`)))
+      .child(bar(p))
+      .children(rows.filter(Boolean));
+    const procs = (id, title, list, value) => v_flex().gap(2).pt(4)
+      .child(div().text_size(11).text_color(t.dim).child(title))
+      .children(list.map((p, i) => h_flex().id(`${id}-${i}`).gap(8).items_center().text_size(12)
+        .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(p.name))
+        .child(div().w(70).flex_none().text_right().text_color(t.muted).child(value(p)))));
+    const pressure = { 1: ["Normal", t.ansi2], 2: ["Warning", t.ansi3], 4: ["Critical", t.ansi1] }[s?.pressure] ?? ["–", t.dim];
+    const cores = s?.pcores && s?.ecores ? `${s.ncpu} cores (${s.pcores}P + ${s.ecores}E)` : s?.ncpu ? `${s.ncpu} cores` : "";
+    const load = Array.isArray(s?.load) ? s.load : String(s?.load ?? "").split(" ");
+    return v_flex().id("sys-root").size_full().p(16).gap(2).bg(t.popover).text_color(t.foreground).text_size(13)
+      .when(Boolean(this.focus), (el) => el.track_focus(this.focus)).on_key_down((e, cx) => { if (e.key === "escape") { close(); cx.stop_propagation(); } })
+      .child(h_flex().items_center().justify_between().pb(4)
+        .child(div().text_size(14).font_semibold().child("System"))
+        .child(btn("sys-close", "Done", close, true)))
+      .when(!s, (el) => el.child(div().py(10).text_color(t.dim).child("Reading system stats…")))
+      .when(Boolean(s), (el) => el
+        .child(section("CPU", s.cpu, [s.chip, cores].filter(Boolean).join(" · "), [
+          kv("Load average (1 · 5 · 15 min)", load.filter(Boolean).join(" · ") || "–"),
+          procs("tc", "Top processes by CPU", s.top_cpu, (p) => `${p.cpu.toFixed(1)}%`),
+        ]))
+        .child(section("Memory", s.mem, `${gb(s.mem_used)} of ${gb(s.mem_total)}`, [
+          kv("Pressure", s.mem_free_pct ? `${pressure[0]} · ${s.mem_free_pct}% free` : pressure[0], pressure[1]),
+          kv("App · Wired · Compressed", `${gb(Number(s.mem_app))} · ${gb(Number(s.mem_wired))} · ${gb(Number(s.mem_comp))}`),
+          kv("Swap used", s.swap ? `${swapText(s.swap.used)} of ${swapText(s.swap.total)}` : "–"),
+          procs("tm", "Top processes by memory", s.top_mem, (p) => mb(p.rss)),
+        ]))
+        .child(section("GPU", s.gpu, [s.gpu_model, s.gpu_cores ? `${s.gpu_cores}-core GPU` : ""].filter(Boolean).join(" · "), [
+          s.gpu_renderer != null ? kv("Renderer · Tiler", `${s.gpu_renderer}% · ${s.gpu_tiler ?? "–"}%`) : null,
+          s.gpu_mem ? kv("GPU memory in use", mb(Number(s.gpu_mem))) : null,
+        ])))
+      .child(h_flex().pt(8).items_center().text_size(11.5).text_color(t.dim)
+        .child(div().child(this.sysAt ? `Updated ${new Date(this.sysAt).toLocaleTimeString()} · refreshes every ${SYS_DETAIL_POLL / 1000}s` : "")));
   }
 
   // ── Ticker settings popup ────────────────────────────────────
@@ -430,6 +554,7 @@ export default class WorkspaceStatus extends View {
     const t = theme();
     if (props()?.config) return this.renderConfig(t);
     if (props()?.usage) return this.renderUsage(t);
+    if (props()?.sysinfo) return this.renderSys(t);
     const space = spaces().find(s => s.active);
     const list = agents();
     const needs = list.filter(a => a.status === "blocked").length;
@@ -440,6 +565,7 @@ export default class WorkspaceStatus extends View {
       // No agent count; only a warning when an agent is waiting for you.
       .when(needs > 0, el => el.child(div().flex_none().text_color(t.blocked).child(`${needs} needs you`)))
       .child(this.ticker(t))
+      .child(this.sysBlock(t))
       // Claude usage now lives in the Claude Code status line (~/.claude/statusline-model.sh); still fetched here.
       .child(div().id("palette").text_color(t.dim).on_click(() => run("app.palette")).child(this.hint()));
   }

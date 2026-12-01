@@ -27,14 +27,29 @@ case "$ev" in
       > "$d/.pending-$(date +%s)-$$" 2>/dev/null ;;
   start)
     [ -n "$id" ] || exit 0
-    p=$(ls "$d"/.pending-* 2>/dev/null | head -n 1)
-    desc=""; ptype=""
-    if [ -n "$p" ]; then
-      desc=$(jq -r '.desc' "$p" 2>/dev/null); ptype=$(jq -r '.type' "$p" 2>/dev/null); rm -f "$p"
+    # Claim the oldest unclaimed description. mv is atomic, so subagents started
+    # at the same moment each get a different one (not all the first).
+    desc=""; ptype=""; mine=""
+    for p in $(ls "$d"/.pending-* 2>/dev/null | grep -v '\.claimed-' | sort); do
+      if mv "$p" "$p.claimed-$$" 2>/dev/null; then mine="$p.claimed-$$"; break; fi
+    done
+    if [ -n "$mine" ]; then
+      desc=$(jq -r '.desc' "$mine" 2>/dev/null); ptype=$(jq -r '.type' "$mine" 2>/dev/null); rm -f "$mine"
     fi
     printf '%s' "$in" | jq -c --arg desc "$desc" --arg ptype "$ptype" --argjson now "$(date +%s)" \
       '{id: .agent_id, type: (.agent_type // (if $ptype == "" then "agent" else $ptype end)), desc: $desc, started: $now}' \
-      > "$d/$id.json" 2>/dev/null ;;
+      > "$d/$id.json" 2>/dev/null
+    # The exact description: Claude Code's own meta file for this subagent
+    # (<session>/subagents/agent-<id>.meta.json). It may appear a moment later.
+    tp=$(printf '%s' "$in" | jq -r '.transcript_path // empty' 2>/dev/null)
+    [ -n "$tp" ] && (
+      meta="${tp%.jsonl}/subagents/agent-$id.meta.json"
+      for _ in 1 2 3 4 5 6; do [ -f "$meta" ] && break; sleep 0.5; done
+      m=$(jq -r '.description // empty' "$meta" 2>/dev/null)
+      [ -n "$m" ] && [ -f "$d/$id.json" ] && jq -c --arg m "$m" '.desc = $m' "$d/$id.json" > "$d/$id.json.tmp" 2>/dev/null \
+        && mv "$d/$id.json.tmp" "$d/$id.json"
+    ) >/dev/null 2>&1 &
+    ;;
   stop)
     [ -n "$id" ] && rm -f "$d/$id.json" ;;
 esac

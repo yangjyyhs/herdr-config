@@ -13,8 +13,9 @@ Herdr writes or ships itself.
 | `mods/jayson-agents` | Main / Sub agents (incl. Claude Code's own subagents), model + mode line, Accept button |
 | `mods/jayson-tabs` | Tab bar, active tab outline, ⌘S folds panels, ⌘⇧←/→ |
 | `mods/jayson-pane` | Pane header with status lights |
-| `mods/jayson-files`, `mods/jayson-editor` | File tree and editable file pane (⌘S saves) |
-| `mods/jayson-workspace-status` | Status bar: repo ticker; fetches Claude usage (`claude-usage.sh`) and model (`claude-model.sh`) |
+| `mods/jayson-files`, `mods/jayson-editor` | File tree and editable file pane (⌘S saves, ⌘F find, ⌘G next) |
+| `mods/jayson-git`, `mods/jayson-sidetabs` | Cursor-style Source Control tab next to Files: commit box (⌘↩), pull/push/sync, stage/unstage/discard, diffs |
+| `mods/jayson-workspace-status` | Status bar: repo ticker, CPU/MEM/GPU (click for details); fetches Claude usage (`claude-usage.sh`) and model (`claude-model.sh`) |
 | `mods/jayson-window` | An older window scene (not used by the layout) |
 | `keys.json`, `settings.json` | My shortcuts and settings |
 | `claude/` | Claude Code side: status line (model + usage), subagent hook, settings snippet |
