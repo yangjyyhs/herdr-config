@@ -509,34 +509,23 @@ export default class WorkspaceStatus extends View {
   }
 
   // The bar shows the 5h limit only; a click opens every limit in detail.
-  // The status bar's entry: "◆ 5h 66% · 2h   Week 29% · 6d", coloured by level.
-  // Click: the details dialog (every limit, reset times, pace).
+  // The status bar's "Claude Usage" button (far left, under the Claude Code status
+  // line's "◆ Opus"). Click: the details dialog (every limit, reset times, pace).
   usageBlock(t) {
-    const now = Date.now();
-    const tone = (p) => (p >= 80 ? "#f87171" : p >= 50 ? "#eab308" : "#4ade80");
-    const part = (name, w) => {
-      if (!w) return null;
-      const p = Math.min(100, Math.round(Number(w.utilization ?? 0)));
-      return h_flex().gap(4).items_center()
-        .child(div().text_color(t.dim).child(name))
-        .child(div().font_medium().text_color(tone(p)).child(`${p}%`))
-        .child(div().text_color(t.dim).child(`· ${untilText(w.resets_at, now)}`));
-    };
-    const box = h_flex().id("claude-usage").flex_none().h(20).px(7).gap(9).items_center().rounded(5).text_size(11.5).cursor_pointer()
-      .hover((s) => s.bg(t.hover))
-      .child(div().text_color("#d97757").child("◆"));
-    if (this.loading && !this.usage) return box.child(div().text_color(t.dim).child("Usage…"));
-    if (!this.usage) return box.tooltip("Click to retry")
-      .on_click((_e, cx) => { this.loading = true; cx.notify(); this.fetchUsage(cx); })
-      .child(div().text_color(t.dim).child(`Usage: ${this.error}`));
-    const u = this.usage;
-    return box.tooltip("Claude usage — click for details and reset times")
-      .on_click(() => {
-        const rows = [u.five_hour, u.seven_day, u.seven_day_opus, u.seven_day_sonnet].filter(Boolean).length;
+    const now = Date.now(), u = this.usage;
+    const brief = u ? [["5h", u.five_hour], ["Week", u.seven_day]].filter(([, w]) => w)
+      .map(([n, w]) => `${n} ${Math.round(Number(w.utilization ?? 0))}% · resets in ${untilText(w.resets_at, now)}`).join("   ") : (this.error ? `Usage: ${this.error}` : "Loading…");
+    return h_flex().id("claude-usage").flex_none().h(20).px(8).gap(5).items_center().rounded(5).cursor_pointer()
+      .border_1().border_color(t.border).text_size(11.5).text_color(t.muted)
+      .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .tooltip(brief)
+      .on_click((_e, cx) => {
+        if (!u) { this.loading = true; cx.notify(); this.fetchUsage(cx); }
+        const rows = u ? [u.five_hour, u.seven_day, u.seven_day_opus, u.seven_day_sonnet].filter(Boolean).length : 1;
         openOverlay({ mod: "jayson-workspace-status", kind: "dialog", width: 480, height: 112 + rows * 118, props: { usage: true } });
       })
-      .child(part("5h", u.five_hour))
-      .child(part("Week", u.seven_day));
+      .child(div().text_color("#d97757").child("◆"))
+      .child(div().font_medium().child("Claude Usage"));
   }
 
   // ── Usage details dialog ─────────────────────────────────────
@@ -640,13 +629,13 @@ export default class WorkspaceStatus extends View {
     const needs = list.filter(a => a.status === "blocked").length;
     const label = (icon, text) => h_flex().gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
     return h_flex().size_full().px(14).gap(16).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
+      .child(this.usageBlock(t))
       .child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer"))
       .when(Boolean(space?.branch), el => el.child(label("branch", space.branch)))
       // No agent count; only a warning when an agent is waiting for you.
       .when(needs > 0, el => el.child(div().flex_none().text_color(t.blocked).child(`${needs} needs you`)))
       .child(this.ticker(t))
       .child(this.sysBlock(t))
-      .child(this.usageBlock(t))
       .child(div().id("palette").text_color(t.dim).on_click(() => run("app.palette")).child(this.hint()));
   }
 }
