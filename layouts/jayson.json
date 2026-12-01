@@ -99,6 +99,13 @@
           "content": {
             "mod": "jayson-git"
           }
+        },
+        {
+          "id": "tree-history",
+          "type": "block",
+          "content": {
+            "mod": "jayson-history"
+          }
         }
       ],
       "active": "tree-files"
@@ -246,5 +253,6 @@
   "traffic_lights": [
     12,
     16
-  ]
+  ],
+  "toast": "jayson-toast"
 }

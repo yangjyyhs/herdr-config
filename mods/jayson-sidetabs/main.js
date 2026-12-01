@@ -1,4 +1,4 @@
-// Tabs over the left "tree" stack: Files (jayson-files) and Source Control (jayson-git).
+// Tabs over the left "tree" stack: Files (jayson-files), Source Control (jayson-git), History (jayson-history).
 // The changed-file count comes from jayson-git through shared("jayson-git.count").
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
@@ -8,6 +8,7 @@ const STACK = "tree";
 const TABS = [
   { id: "tree-files", label: "Files" },
   { id: "tree-git", label: "Source Control", badge: true },
+  { id: "tree-history", label: "History" },
 ];
 
 function find(node, id) {
@@ -27,7 +28,7 @@ export default class SideTabs extends View {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .children(TABS.map((tab) => {
         const on = tab.id === active;
-        return h_flex().id(`sidetab-${tab.id}`).h(26).px(10).gap(6).items_center().rounded(7).cursor_pointer()
+        return h_flex().id(`sidetab-${tab.id}`).h(26).px(8).gap(5).items_center().rounded(7).cursor_pointer()
           .bg(on ? t.selected : "#00000000").text_color(on ? t.foreground : t.muted)
           .when(!on, (e) => e.hover((s) => s.bg(t.hover).text_color(t.foreground)))
           .on_click(() => run("layout.select", { stack: STACK, child: tab.id }))
