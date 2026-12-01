@@ -199,7 +199,7 @@ export default class Tabs extends View {
         .on_mouse_move((e, cx) => {
           if (this.pressed === null || this.pressed === i) { if (this.over) { this.over = null; cx.notify(); } return; }
           const w = e.bounds?.width || 1, x = e.local_position?.x ?? w / 2;
-          const zone = x < w * 0.25 ? "before" : x > w * 0.75 ? "after" : "merge";
+          const zone = x < w * 0.15 ? "before" : x > w * 0.85 ? "after" : "merge";
           if (this.over?.i !== i || this.over?.zone !== zone) { this.over = { i, zone }; cx.notify(); }
         })
         .on_mouse_up("left", (_e, cx) => {
@@ -242,7 +242,12 @@ export default class Tabs extends View {
         }).child(svg(icon).size(14)).child(label);
     };
     return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
-      .on_mouse_up("left", (_e, cx) => { this.pressed = null; if (this.over) { this.over = null; cx.notify(); } })
+      // Let go just past a tab whose middle it was over: still a merge.
+      .on_mouse_up("left", (_e, cx) => {
+        const from = this.pressed, over = this.over; this.pressed = null; this.over = null;
+        if (from !== null && over?.zone === "merge" && over.i !== from && shown[from] && shown[over.i]) this.merge(shown[from], shown[over.i], cx);
+        cx.notify();
+      })
       .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next"); })
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
