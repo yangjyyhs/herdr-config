@@ -11,7 +11,7 @@ usage=""
 line=""
 [ -n "$name" ] && line=$(printf '\033[38;2;217;119;87m◆ %s\033[0m' "$name")
 if [ -n "$usage" ]; then
-  [ -n "$line" ] && line="$line  ·  "
+  [ -n "$line" ] && line="$line   \033[38;5;244m│\033[0m   "
   line="$line$usage"
 fi
-[ -n "$line" ] && printf '%s\n' "$line"
+[ -n "$line" ] && printf "%b\n" "$line"
