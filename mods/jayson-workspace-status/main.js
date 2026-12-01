@@ -89,6 +89,19 @@ function untilText(iso, now) {
   return `${Math.floor(h / 24)}d${h % 24}h`;
 }
 
+// "today 15:00", "tomorrow 09:30", "Mon 12/7 15:59".
+function resetWhen(ms, now) {
+  const d = new Date(ms), n = new Date(now);
+  const pad = (x) => String(x).padStart(2, "0");
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(d) - day(n)) / 86400000);
+  if (diff === 0) return `today ${hm}`;
+  if (diff === 1) return `tomorrow ${hm}`;
+  return `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()]} ${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+}
+const H5 = 5 * 3600 * 1000, D7 = 7 * 86400 * 1000;
+
 function clock(iso) {
   if (!iso) return "";
   const d = new Date(iso);
@@ -436,6 +449,7 @@ export default class WorkspaceStatus extends View {
         this.error = "unavailable";
       }
       this.loading = false;
+      this.refreshing = false;
       cx.notify();
     });
   }
@@ -465,39 +479,76 @@ export default class WorkspaceStatus extends View {
   }
 
   // The bar shows the 5h limit only; a click opens every limit in detail.
+  // The status bar's entry: "◆ 5h 66% · 2h   Week 29% · 6d", coloured by level.
+  // Click: the details dialog (every limit, reset times, pace).
   usageBlock(t) {
     const now = Date.now();
-    const head = h_flex().gap(5).items_center().child(div().size(6).rounded(3).bg("#d97757")).child(div().font_medium().text_color(t.muted).child("Claude"));
-    const box = h_flex().id("claude-usage").flex_none().gap(10).items_center().text_size(11.5).cursor_pointer()
-      .child(head);
-    if (this.loading && !this.usage) return box.child(div().text_color(t.dim).child("Loading…"));
+    const tone = (p) => (p >= 80 ? "#f87171" : p >= 50 ? "#eab308" : "#4ade80");
+    const part = (name, w) => {
+      if (!w) return null;
+      const p = Math.min(100, Math.round(Number(w.utilization ?? 0)));
+      return h_flex().gap(4).items_center()
+        .child(div().text_color(t.dim).child(name))
+        .child(div().font_medium().text_color(tone(p)).child(`${p}%`))
+        .child(div().text_color(t.dim).child(`· ${untilText(w.resets_at, now)}`));
+    };
+    const box = h_flex().id("claude-usage").flex_none().h(20).px(7).gap(9).items_center().rounded(5).text_size(11.5).cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .child(div().text_color("#d97757").child("◆"));
+    if (this.loading && !this.usage) return box.child(div().text_color(t.dim).child("Usage…"));
     if (!this.usage) return box.tooltip("Click to retry")
       .on_click((_e, cx) => { this.loading = true; cx.notify(); this.fetchUsage(cx); })
       .child(div().text_color(t.dim).child(`Usage: ${this.error}`));
-    return box.tooltip("Click for weekly usage and details")
-      // As tall as its content: header + footer, and one row per limit there is.
+    const u = this.usage;
+    return box.tooltip("Claude usage — click for details and reset times")
       .on_click(() => {
-        const u = this.usage;
         const rows = [u.five_hour, u.seven_day, u.seven_day_opus, u.seven_day_sonnet].filter(Boolean).length;
-        openOverlay({ mod: "jayson-workspace-status", kind: "dialog", width: 420, height: 100 + rows * 84, props: { usage: true } });
+        openOverlay({ mod: "jayson-workspace-status", kind: "dialog", width: 480, height: 112 + rows * 118, props: { usage: true } });
       })
-      .child(this.meter(t, "u-5h", "5h", this.usage.five_hour, now));
+      .child(part("5h", u.five_hour))
+      .child(part("Week", u.seven_day));
   }
 
   // ── Usage details dialog ─────────────────────────────────────
-  usageRow(t, label, w, now) {
+  // One limit: percent, a bar with a tick for how much of the window has passed,
+  // the exact reset time, and the pace (where you'll be at reset, or when you'll run out).
+  usageRow(t, label, w, now, windowMs) {
     if (!w) return null;
-    const pct = Math.max(0, Math.min(100, Math.round(Number(w.utilization ?? 0))));
-    const BLUE = "#3b82f6";
-    return v_flex().gap(6).py(8).border_b(1).border_color(t.border)
+    const raw = Math.max(0, Number(w.utilization ?? 0));
+    const pct = Math.min(100, Math.round(raw));
+    const color = pct >= 80 ? "#f87171" : pct >= 50 ? "#eab308" : "#4ade80";
+    const BAR = 448;
+    const resetAt = w.resets_at ? new Date(w.resets_at).getTime() : null;
+    const left = resetAt ? Math.max(0, resetAt - now) : null;
+    const passed = left != null && windowMs ? Math.min(1, Math.max(0, 1 - left / windowMs)) : null;
+    // Pace: the share used so far, spread over the share of the window that has passed.
+    let pace = null, paceColor = t.dim;
+    if (passed != null && passed > 0.02 && raw > 0) {
+      const projected = raw / passed;
+      if (projected < 100) { pace = `On pace for ~${Math.round(projected)}% by the reset`; paceColor = "#4ade80"; }
+      else {
+        const toFull = ((100 - raw) / raw) * passed * windowMs; // ms until 100% at this rate
+        pace = raw >= 100 ? "Limit reached — waits for the reset" : `At this pace you'll hit the limit in ~${untilText(new Date(now + toFull).toISOString(), now)} (before the reset)`;
+        paceColor = raw >= 100 || toFull < (left ?? Infinity) * 0.5 ? "#f87171" : "#eab308";
+      }
+    }
+    const extra = w.limit_dollars != null || w.used_dollars != null
+      ? `Extra usage: $${Number(w.used_dollars ?? 0).toFixed(2)}${w.limit_dollars != null ? ` of $${Number(w.limit_dollars).toFixed(2)}` : ""}` : null;
+    return v_flex().gap(6).py(10).border_b(1).border_color(t.border)
       .child(h_flex().items_center().justify_between()
         .child(div().font_semibold().child(label))
-        .child(div().font_semibold().text_size(15).text_color(pct >= 80 ? t.blocked : t.foreground).child(`${pct}%`)))
-      .child(div().relative().w(388).h(8).rounded(4).bg(BLUE + "33").overflow_hidden()
-        .child(div().absolute().left(0).top(0).bottom(0).rounded(4).w(Math.max(4, (388 * pct) / 100)).bg(BLUE)))
-      .child(h_flex().items_center().justify_between().text_size(11.5).text_color(t.dim)
-        .child(div().child(`${100 - pct}% left`))
-        .child(div().child(`resets in ${untilText(w.resets_at, now)} · ${clock(w.resets_at)}`)));
+        .child(h_flex().gap(6).items_baseline()
+          .child(div().font_semibold().text_size(17).text_color(color).child(`${pct}%`))
+          .child(div().text_size(11.5).text_color(t.dim).child(`${Math.max(0, 100 - pct)}% left`))))
+      .child(div().relative().w(BAR).h(8).rounded(4).bg(t.border)
+        .child(div().absolute().left(0).top(0).bottom(0).rounded(4).w(Math.max(4, (BAR * pct) / 100)).bg(color))
+        .when(passed != null, (el) => el.child(div().absolute().top(-3).bottom(-3).w(2).rounded(1).bg(t.foreground).opacity(0.75)
+          .left(Math.round(BAR * passed) - 1).tooltip(`${Math.round(passed * 100)}% of this window has passed`))))
+      .child(h_flex().items_center().justify_between().text_size(11.5).text_color(t.muted)
+        .child(div().child(resetAt ? `Resets in ${untilText(w.resets_at, now)}` : "No reset time"))
+        .child(div().text_color(t.dim).child(resetAt ? resetWhen(resetAt, now) : "")))
+      .when(Boolean(pace), (el) => el.child(div().text_size(11.5).text_color(paceColor).child(pace)))
+      .when(Boolean(extra), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(extra)));
   }
 
   renderUsage(t) {
@@ -512,15 +563,14 @@ export default class WorkspaceStatus extends View {
         .child(btn("usage-close", "Done", () => closeOverlay(props().overlay), true)))
       .when(!u, (el) => el.child(div().py(10).text_color(t.dim).child("No usage data yet.")))
       .when(Boolean(u), (el) => el
-        .children([["5-hour limit", u.five_hour], ["Weekly limit", u.seven_day], ["Weekly Opus limit", u.seven_day_opus], ["Weekly Sonnet limit", u.seven_day_sonnet]]
-          .filter(([, w]) => w).map(([label, w]) => this.usageRow(t, label, w, now))))
+        .children([["5-hour limit", u.five_hour, H5], ["Weekly limit", u.seven_day, D7], ["Weekly Opus limit", u.seven_day_opus, D7], ["Weekly Sonnet limit", u.seven_day_sonnet, D7]]
+          .filter(([, w]) => w).map(([label, w, win]) => this.usageRow(t, label, w, now, win))))
       .child(h_flex().pt(8).items_center().justify_between().text_size(11.5).text_color(t.dim)
         .child(div().child(s?.at ? `Updated ${clock(new Date(s.at).toISOString())} · refreshes every 5 min` : ""))
         .child(btn("usage-refresh", this.refreshing ? "Refreshing…" : "Refresh", (_e, cx) => {
           if (this.refreshing) return;
           this.refreshing = true; cx.notify();
           this.fetchUsage(cx);
-          cx.timer.after(1500, (cx) => { this.refreshing = false; cx.notify(); });
         })));
   }
 
@@ -566,7 +616,7 @@ export default class WorkspaceStatus extends View {
       .when(needs > 0, el => el.child(div().flex_none().text_color(t.blocked).child(`${needs} needs you`)))
       .child(this.ticker(t))
       .child(this.sysBlock(t))
-      // Claude usage now lives in the Claude Code status line (~/.claude/statusline-model.sh); still fetched here.
+      .child(this.usageBlock(t))
       .child(div().id("palette").text_color(t.dim).on_click(() => run("app.palette")).child(this.hint()));
   }
 }
