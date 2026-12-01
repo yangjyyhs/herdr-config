@@ -1,7 +1,7 @@
 // Agents in grouped or priority views; parents take their most urgent sub-agent's place.
 
 import { View, div, image, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, home, exec, watchFolder, hc, appHome } from "herdr";
 
 const SUBS_DIR = () => `${home()}/.local/state/claude-subagents`;
@@ -138,9 +138,58 @@ function prettyModel(id) {
   return `${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()} ${m[2]}${m[3] ? "." + m[3] : ""}`;
 }
 
+// Names people gave agents: { address: name } (an address stays with its terminal).
+const NAMES_KEY = "agent.names";
+
 export default class Agents extends View {
+  // The rename dialog (this mod opened as an overlay with props { rename, value }).
+  initRename(cx) {
+    this.text = props().value ?? "";
+    this.input = InputState.new({ value: this.text });
+    if (this.text) this.input.set_selected_range({ start: 0, end: this.text.length });
+    this.input.on("change", (_e, cx) => { this.text = this.input.value(); cx.notify(); });
+    this.input.on("submit", () => this.saveName());
+    this.input.focus();
+    cx.timer.after(600, () => this.input.focus());
+    this.handle = cx.focus_handle();
+  }
+
+  saveName(reset = false) {
+    const p = props();
+    const names = { ...(shared(NAMES_KEY) ?? {}) };
+    const text = reset ? "" : this.text.trim();
+    if (text) names[p.rename] = text; else delete names[p.rename];
+    // Forget names of terminals that are gone.
+    const live = new Set(terminals().map((x) => x.address));
+    for (const k of Object.keys(names)) if (!live.has(k)) delete names[k];
+    setShared(NAMES_KEY, names);
+    closeOverlay(p.overlay);
+  }
+
+  renderRename(t) {
+    const p = props();
+    const named = Boolean((shared(NAMES_KEY) ?? {})[p.rename]);
+    const button = (id, text, primary, action) => h_flex().id(id).h(32).px(14).items_center().rounded(8)
+      .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
+      .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer()
+      .hover((s) => s.opacity(0.88)).on_click(action).child(text);
+    return v_flex().id("agent-rename").track_focus(this.handle)
+      .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
+      .w_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground)
+      .child(h_flex().items_center().child(div().flex_1().text_size(15).font_semibold().child("Rename agent"))
+        .child(div().text_size(11).text_color(t.dim).child("Esc")))
+      .child(div().pt(16).pb(7).text_size(11.5).text_color(t.dim).child("Name (empty = folder name)"))
+      .child(Input.new(this.input).h(36).px(10).rounded(9).border_1().border_color(t.accent).bg(t.background).text_size(12.8).text_color(t.foreground))
+      .child(h_flex().pt(20).gap(8)
+        .when(named, (el) => el.child(button("ar-reset", "Reset", false, () => this.saveName(true))))
+        .child(div().flex_1())
+        .child(button("ar-cancel", "Cancel", false, () => closeOverlay(p.overlay)))
+        .child(button("ar-save", "Save", true, () => this.saveName())));
+  }
+
   init(_props, cx) {
     if (props()?.sortMenu) return;
+    if (props()?.rename) { this.initRename(cx); return; }
     this.folded = new Set();
     // Each agent's last state and when it changed (ms), kept across restarts.
     this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}");
@@ -456,6 +505,7 @@ export default class Agents extends View {
   render(cx) {
     const t = theme();
     if (props()?.sortMenu) return this.sortMenu(t);
+    if (props()?.rename) return this.renderRename(t);
     const collapsed = narrow();
     const sort = sortOf();
     let list = agents();
@@ -577,7 +627,8 @@ export default class Agents extends View {
       // Name first (which agent it is), then where it runs, small, on the right.
       // The name is the folder it runs in (its last part); the program when that's unknown.
       const cwd = cwdOf.get(a.pane) ?? null;
-      const name = folderName(cwd) || a.program?.name || a.app || label(a);
+      // A name the person gave (right-click → Rename) wins.
+      const name = (shared(NAMES_KEY) ?? {})[a.address] || folderName(cwd) || a.program?.name || a.app || label(a);
       return h_flex()
         .id(`ag-${a.address}`)
         .px(8)
@@ -594,6 +645,8 @@ export default class Agents extends View {
           else if (this.hovered === a.address) this.hovered = null;
           cx.notify();
         })
+        // Right-click: give this agent a name of its own.
+        .on_mouse_down("right", () => openOverlay({ mod: "jayson-agents", kind: "dialog", width: 380, height: 220, props: { rename: a.address, value: name } }))
         .on_click(() => run("pane.focus", { pane: a.pane }))
         .when(Boolean(pic), el => el.child(div().id(`agent-fold-${a.address}`)
           .when(subs.length > 0, el => el.on_click((_e, cx) => {
