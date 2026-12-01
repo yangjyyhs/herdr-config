@@ -1,6 +1,6 @@
 #!/bin/sh
 # Claude Code status line:
-#   ◆ Opus 5.5   5h ◕ 78% · 2h   7d ◔ 17% · 6d
+#   ◆ Opus 5.5   5h ◕ 78% · 2h   Week ◔ 17% · 6d
 # Model: from the JSON Claude Code passes on stdin.
 # Usage: from Herdr's cache (~/.config/herdr-app/shared.json "claude.usage"),
 # which the jayson-workspace-status mod refreshes every 5 minutes.

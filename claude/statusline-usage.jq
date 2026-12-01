@@ -1,5 +1,5 @@
 # Claude plan usage for the status line, from Herdr's shared.json "claude.usage".
-# Compact:  5h ◕ 78% · 2h   7d ◔ 17% · 6d   (round pie: ○ ◔ ◑ ◕ ●)
+# Compact:  5h ◕ 78% · 2h   Week ◔ 17% · 6d   (round pie: ○ ◔ ◑ ◕ ●)
 # Pie and percent: green < 50%, yellow 50–79%, red ≥ 80%.
 def esc(c): "\u001b[" + c + "m";
 def dim(s): esc("38;5;243") + s + esc("0");
@@ -18,5 +18,5 @@ def meter(name; w):
   end;
 ."claude.usage" as $c
 | if $c.usage == null then empty else
-    [meter("5h"; $c.usage.five_hour), meter("7d"; $c.usage.seven_day)] | join("   ")
+    [meter("5h"; $c.usage.five_hour), meter("Week"; $c.usage.seven_day)] | join("   ")
   end
