@@ -36,6 +36,9 @@ async function scanHomeRepos() {
   const r = await exec("sh", ["-c", `find "$1" -maxdepth 6 \\( ${prune} \\) -prune -o -name .git -print -prune 2>/dev/null | sed 's|/\\.git$||' | sort`, "scan", home()], { timeout: 20000 });
   return r.stdout.split("\n").filter(Boolean);
 }
+// One look for every item on the status bar, the same as the repo ticker's pill:
+// 24px tall, rounded 6, surface fill, a border, 13px text.
+const chip = (t, el) => el.flex_none().h(24).px(10).gap(6).items_center().rounded(6).bg(t.surface).border_1().border_color(t.border).text_size(13);
 function tickerConfig() {
   const c = shared(TICKER_KEY) ?? {};
   const speed = Number(c.speed) > 0 ? Number(c.speed) : 25;
@@ -334,7 +337,7 @@ export default class WorkspaceStatus extends View {
     const stat = (label, p) => h_flex().flex_none().gap(4).items_center()
       .child(div().text_color(t.dim).child(label))
       .child(div().font_medium().text_color(pctColor(t, p)).child(p == null ? "–" : `${p}%`));
-    return h_flex().id("sys-stats").flex_none().gap(10).items_center().px(4).rounded(4).cursor_pointer()
+    return chip(t, h_flex().id("sys-stats")).gap(10).cursor_pointer()
       .hover((x) => x.bg(t.hover))
       .tooltip(s ? `Memory ${gb(s.mem_used)} of ${gb(s.mem_total)} · click for details` : "Click for system details")
       .on_click(() => openOverlay({ mod: "jayson-workspace-status", kind: "dialog", width: 560, height: 600, props: { sysinfo: true } }))
@@ -521,8 +524,8 @@ export default class WorkspaceStatus extends View {
     const now = Date.now(), u = this.usage;
     const brief = u ? [["5h", u.five_hour], ["Week", u.seven_day]].filter(([, w]) => w)
       .map(([n, w]) => `${n} ${Math.round(Number(w.utilization ?? 0))}% · resets in ${untilText(w.resets_at, now)}`).join("   ") : (this.error ? `Usage: ${this.error}` : "Loading…");
-    return h_flex().id("claude-usage").flex_none().h(20).px(8).gap(5).items_center().rounded(5).cursor_pointer()
-      .border_1().border_color(t.border).text_size(11.5).text_color(t.muted)
+    return chip(t, h_flex().id("claude-usage")).cursor_pointer()
+      .text_color(t.muted)
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
       .tooltip(brief)
       .on_click((_e, cx) => {
@@ -633,7 +636,7 @@ export default class WorkspaceStatus extends View {
     const space = spaces().find(s => s.active);
     const list = agents();
     const needs = list.filter(a => a.status === "blocked").length;
-    const label = (icon, text) => h_flex().gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
+    const label = (icon, text) => chip(t, h_flex()).text_color(t.muted).child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
     return h_flex().size_full().px(14).gap(16).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
       .child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer"))
       .child(this.usageBlock(t))
