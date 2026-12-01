@@ -38,6 +38,7 @@ export default class Tabs extends View {
       for (;;) {
         const c = await nextCommand();
         if (c === "panels") this.stepPanels();
+        else if (c === "unsplit") this.unsplit();
         else if (c === "merge_left") {
           // Put the current tab beside the one on its left (same as dragging it there).
           const sp = spaces().find((s) => s.active), k = sp?.tabs.findIndex((x) => x.active) ?? -1;
@@ -141,25 +142,34 @@ export default class Tabs extends View {
     this.merges.push({ terms, to: to.id, target: target?.pane ?? null, phase: "parking", at: Date.now(), tries: 0, last: 0 });
   }
 
+  // ⌘⌥\ (keys.json: jayson-tabs.unsplit): the focused pane of a split tab becomes
+  // its own tab again, still running (park, then keep as a tab).
+  unsplit() {
+    const ps = panes(), me = ps.find((p) => p.focused);
+    if (!me?.terminal || ps.filter((p) => p.tab === me.tab).length < 2) return;
+    run("terminal.park", { terminal: me.terminal });
+    this.merges.push({ terms: [me.terminal], to: null, target: null, where: "tab", phase: "parking", at: Date.now(), tries: 0, last: 0 });
+  }
+
   tickMerge() {
     const m = this.merges[0];
     if (!m) return;
     const now = Date.now();
     const shownTerms = new Set(panes().map((p) => p.terminal).filter(Boolean));
     const place = (where) => {
-      run("tab.select", { id: m.to });
+      if (m.to) run("tab.select", { id: m.to });
       if (m.target) run("pane.focus", { pane: m.target });
       for (const terminal of m.terms.filter((x) => !shownTerms.has(x))) run("terminal.keep", { terminal, place: where });
       m.last = now; m.tries++;
     };
     if (m.phase === "parking") {
-      if (m.terms.every((x) => !shownTerms.has(x))) { m.phase = "placing"; place("right"); }
+      if (m.terms.every((x) => !shownTerms.has(x))) { m.phase = "placing"; place(m.where ?? "right"); }
       else if (now - m.at > 4000) this.merges.shift(); // never parked: nothing moved, nothing lost
       return;
     }
     if (m.terms.every((x) => shownTerms.has(x))) { this.merges.shift(); return; }
     if (now - m.last < 700) return;
-    if (m.tries < 4) place("right");
+    if (m.tries < 4) place(m.where ?? "right");
     else { place("tab"); this.merges.shift(); } // last resort: back as its own tab
   }
 
