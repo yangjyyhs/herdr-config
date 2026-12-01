@@ -39,6 +39,7 @@ export default class Tabs extends View {
         const c = await nextCommand();
         if (c === "panels") this.stepPanels();
         else if (c === "unsplit") this.unsplit();
+        else if (c === "unsplit_all") this.unsplitAll();
         else if (c === "merge_left") {
           // Put the current tab beside the one on its left (same as dragging it there).
           const sp = spaces().find((s) => s.active), k = sp?.tabs.findIndex((x) => x.active) ?? -1;
@@ -149,6 +150,18 @@ export default class Tabs extends View {
     if (!me?.terminal || ps.filter((p) => p.tab === me.tab).length < 2) return;
     run("terminal.park", { terminal: me.terminal });
     this.merges.push({ terms: [me.terminal], to: null, target: null, where: "tab", phase: "parking", at: Date.now(), tries: 0, last: 0 });
+  }
+
+  // ⌘⇧End (keys.json: jayson-tabs.unsplit_all): every pane of the current split tab
+  // but the first becomes its own tab, each still running.
+  unsplitAll() {
+    const ps = panes(), me = ps.find((p) => p.focused);
+    if (!me) return;
+    const mine = ps.filter((p) => p.tab === me.tab);
+    const terms = mine.slice(1).map((p) => p.terminal).filter(Boolean);
+    if (!terms.length) return;
+    for (const terminal of terms) run("terminal.park", { terminal });
+    this.merges.push({ terms, to: null, target: null, where: "tab", phase: "parking", at: Date.now(), tries: 0, last: 0 });
   }
 
   tickMerge() {

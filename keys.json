@@ -64,7 +64,8 @@
     "ctrl-8": "space.select:8",
     "ctrl-9": "space.select:9",
     "cmd-shift-\\": "pane.split:right",
-    "cmd-alt-\\": "jayson-tabs.unsplit"
+    "cmd-alt-\\": "jayson-tabs.unsplit",
+    "cmd-shift-end": "jayson-tabs.unsplit_all"
   },
   "mod:jayson-editor": {
     "cmd-s": "jayson-editor.save",
