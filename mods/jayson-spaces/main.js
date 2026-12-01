@@ -5,7 +5,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { spaces, machines, panes, run, openOverlay, closeOverlay, props, exec, hc, theme, shared, setShared, watchFolder, window, layout, pickFolder, nextCommand } from "herdr";
+import { spaces, machines, panes, run, openOverlay, closeOverlay, props, exec, hc, theme, shared, setShared, watchFolder, window, layout, pickFolder, nextCommand, home } from "herdr";
 
 // ── Folders (Jayson) ─────────────────────────────────────────────
 // Spaces can live in named folders. Kept in shared state "space.folders":
@@ -23,7 +23,8 @@ function assignFolder(spaceId, folderId) {
   setShared(FOLDERS, d);
 }
 // The Jayson_workSpace folder knows its path on disk, and the repos it starts with.
-const JAYSON_PATH = "/Users/user/Jayson_WorkSpace";
+// The starter folder, under whoever's home this runs in.
+const jaysonPath = () => `${home()}/Jayson_WorkSpace`;
 const inside = (path, root) => Boolean(path && root) && (path === root || path.startsWith(root + "/"));
 // A space never placed yet goes to the folder whose path holds where it is.
 function autoPlace(sp, ps) {
@@ -138,11 +139,11 @@ export default class Spaces extends View {
     });
     this.overFolder = null;
     // First run: start with one folder.
-    if (shared(FOLDERS) == null) setShared(FOLDERS, { list: [{ id: "f-jayson", name: "Jayson_workSpace", path: JAYSON_PATH }], of: {} });
+    if (shared(FOLDERS) == null) setShared(FOLDERS, { list: [{ id: "f-jayson", name: "Jayson_workSpace", path: jaysonPath() }], of: {} });
     // Jayson_workSpace knows its path: spaces opened under it land in it.
     const d0 = folderData();
     const jf = d0.list.find((f) => f.id === "f-jayson");
-    if (jf && !jf.path) { jf.path = JAYSON_PATH; setShared(FOLDERS, d0); }
+    if (jf && !jf.path) { jf.path = jaysonPath(); setShared(FOLDERS, d0); }
     this.git = {}; // where() -> { name, branch, ahead, behind, repo, linked }, null: not a repo
     this.checked = {}; // where() -> when it was last looked at
     this.unsure = new Set(); // where()s git couldn't answer for (a machine away)

@@ -26,22 +26,19 @@ All keyboard shortcuts: [SHORTCUTS.md](SHORTCUTS.md).
 
 ## Set up on a new Mac
 
+One line, nothing else needed (no git, no Xcode tools):
+
 ```sh
-# 1. Herdr installed and started once, then:
-cd ~/.config/herdr-app
-git init && git remote add origin https://github.com/yangjyyhs/herdr-config.git
-git fetch && git checkout -f -t origin/main
-
-# 2. Claude Code side
-mkdir -p ~/.claude/hooks
-cp claude/statusline-model.sh claude/statusline-usage.jq ~/.claude/
-cp claude/hooks/herdr-subagents.sh ~/.claude/hooks/
-chmod +x ~/.claude/statusline-model.sh ~/.claude/hooks/herdr-subagents.sh
-# then merge claude/settings-snippet.json into ~/.claude/settings.json
-
-# 3. Switch Herdr to the layout
-herdr-app do layout.switch '{"name":"jayson"}'
+curl -fsSL https://raw.githubusercontent.com/yangjyyhs/herdr-config/main/scripts/bootstrap.sh | sh
 ```
 
+It downloads this repo to `~/herdr-config` and runs `scripts/install.sh`, which:
+
+1. checks Herdr (opens herdr.dev if it is missing), jq, git and Claude Code;
+2. copies the config into `~/.config/herdr-app`, backing up any file it replaces (`.backup-<time>/`);
+3. installs the Claude Code status line and subagent hook and merges them into `~/.claude/settings.json` (your other settings stay);
+4. opens Herdr on the `jayson` layout and runs `herdr-app check` on every mod.
+
+With a clone (and Xcode command-line tools for `make`): `make start` does the same, `make update` pulls and re-installs, `make check` checks the mods, `make save` copies `~/.claude` changes back into the repo. Run either again any time: it is safe to repeat.
 Needs `jq` (macOS ships it) and Claude Code logged in (the usage script reads its
 login from the macOS Keychain at run time; no credentials are stored here).
