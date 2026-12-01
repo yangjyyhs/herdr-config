@@ -68,7 +68,6 @@
       },
       "min": 44,
       "max": 480,
-      "background": "chrome",
       "resizable": false
     },
     {
@@ -182,7 +181,10 @@
       "resizable": false
     }
   ],
-  "background": "canvas",
+  "background": {
+    "image": "backgrounds/sea-cloudy.jpg",
+    "fit": "cover"
+  },
   "terminal_padding": [
     14,
     12
@@ -195,5 +197,12 @@
   "traffic_lights": [
     12,
     16
-  ]
+  ],
+  "terminal_opacity": 0,
+  "colors": {
+    "chrome": "#101114dc",
+    "background": "#17191de8",
+    "surface": "#17191de8",
+    "canvas": "#13151800"
+  }
 }

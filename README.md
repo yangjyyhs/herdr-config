@@ -40,3 +40,16 @@ herdr-app do layout.switch '{"name":"jayson"}'
 
 Needs `jq` (macOS ships it) and Claude Code logged in (the usage script reads its
 login from the macOS Keychain at run time; no credentials are stored here).
+
+## Sea-window background
+
+The window background (`backgrounds/sea-*.jpg`) follows Taipei's weather: clear, cloudy,
+rain, snow, or night. `mods/jayson-workspace-status` checks Open-Meteo every 15 minutes
+and sets the layout's root `background`. To force one, set shared state `sea.force`
+(e.g. `"snow"`).
+
+Photo: "Bedroom window view of Seto Inland Sea at dawn, Onomichi, Ikuchi Island, Japan"
+by OKJaguar, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0), via Wikimedia
+Commons. The weather versions are adaptations made with `tools/make-sea-backgrounds.js`
+(`osascript -l JavaScript tools/make-sea-backgrounds.js <photo> backgrounds`), shared under
+the same license.

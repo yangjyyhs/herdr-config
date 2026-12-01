@@ -11,6 +11,8 @@
 /mods/*
 !/mods/jayson-*/
 !/claude/
+!/backgrounds/
+!/tools/
 # Rewritten by Herdr on every start
 gpui-kit.d.ts
 jsconfig.json
