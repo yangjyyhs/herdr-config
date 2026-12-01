@@ -2,7 +2,7 @@
 // reset times. Usage comes from ./claude-usage.sh every 5 minutes; the reset
 // countdown redraws once a minute.
 import { View, div, svg } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { spaces, panes, agents, theme, run, window, keys, exec, appHome, home, shared, setShared, openOverlay, closeOverlay, props, pickFolder } from "herdr";
 
 const POLL = 5 * 60 * 1000;
@@ -125,7 +125,13 @@ function clock(iso) {
 
 export default class WorkspaceStatus extends View {
   init(_props, cx) {
-    if (props()?.config) { this.loadCandidates(cx); return; }
+    if (props()?.config) {
+      this.cfgQuery = "";
+      this.cfgSearch = InputState.new({ placeholder: "Search repos" });
+      this.cfgSearch.on("change", (_e, cx) => { this.cfgQuery = this.cfgSearch.value(); cx.notify(); });
+      this.loadCandidates(cx);
+      return;
+    }
     if (props()?.usage) { cx.timer.every(60000, (cx) => cx.notify()); return; }
     if (props()?.sysinfo) {
       this.sysFull = null;
@@ -247,10 +253,7 @@ export default class WorkspaceStatus extends View {
       try {
         const chosen = tickerConfig().repos;
         const open = this.openDirs();
-        // Auto (no choice made): every repo the home scan found, plus whatever is open in a space.
-        const scanned = shared(SCAN_KEY)?.repos ?? [];
-        const dirs = chosen ? new Map(chosen.map((d) => [d, [...open].find(([o]) => o === d || o.startsWith(d + "/"))?.[1] ?? null]))
-          : new Map([...open, ...scanned.filter((d) => ![...open.keys()].some((o) => o === d || o.startsWith(d + "/"))).map((d) => [d, null])]);
+        const dirs = chosen ? new Map(chosen.map((d) => [d, [...open].find(([o]) => o === d || o.startsWith(d + "/"))?.[1] ?? null])) : open;
         const next = {};
         for (const [dir, space] of dirs) {
           try {
@@ -276,7 +279,7 @@ export default class WorkspaceStatus extends View {
   // stopping. Click: its settings.
   ticker(t) {
     const list = Object.values(this.repos).sort((a, b) => b.behind - a.behind || b.changes - a.changes || a.name.localeCompare(b.name));
-    const open = () => openOverlay({ mod: "jayson-workspace-status", kind: "dialog", width: 520, height: 500, props: { config: true } });
+    const open = () => openOverlay({ mod: "jayson-workspace-status", kind: "dialog", width: 520, height: 545, props: { config: true } });
     const pill = h_flex().id("repo-ticker").flex_1().min_w(0).h(24).pl(10).gap(8).items_center().rounded(6)
       .bg(t.surface).border_1().border_color(t.border).text_size(13).cursor_pointer().overflow_hidden()
       .hover((s) => s.bg(t.hover)).on_click(open)
@@ -437,8 +440,11 @@ export default class WorkspaceStatus extends View {
       .child(h_flex().items_center().justify_between()
         .child(div().text_color(t.muted).child(cfg.repos ? "Tracking the repos you chose" : "Tracking repos of open spaces"))
         .when(Boolean(cfg.repos), (el) => el.child(btn("cfg-reset", "Use open spaces", () => set({ repos: null })))))
+      .child(h_flex().h(30).px(8).gap(6).items_center().rounded(6).border_1().border_color(t.input).bg(t.surface)
+        .child(Input.new(this.cfgSearch).flex_1().min_w(0).h_full().text_size(12.5).text_color(t.foreground))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(`${chosen.size} selected · ${(this.candidates ?? []).length} repos`)))
       .child(v_flex().id("cfg-list").h(300).flex_none().overflow_y_scrollbar().gap(2).p(4).rounded(8).border_1().border_color(t.border)
-        .children((this.candidates ?? []).map((d) => {
+        .children((this.candidates ?? []).filter((d) => !this.cfgQuery?.trim() || d.toLowerCase().includes(this.cfgQuery.trim().toLowerCase())).map((d) => {
           const on = chosen.has(d);
           return h_flex().id(`cfg-${d}`).h(30).px(8).gap(9).items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
             .on_click(() => toggle(d))
@@ -629,8 +635,8 @@ export default class WorkspaceStatus extends View {
     const needs = list.filter(a => a.status === "blocked").length;
     const label = (icon, text) => h_flex().gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
     return h_flex().size_full().px(14).gap(16).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
-      .child(this.usageBlock(t))
       .child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer"))
+      .child(this.usageBlock(t))
       .when(Boolean(space?.branch), el => el.child(label("branch", space.branch)))
       // No agent count; only a warning when an agent is waiting for you.
       .when(needs > 0, el => el.child(div().flex_none().text_color(t.blocked).child(`${needs} needs you`)))
