@@ -4,6 +4,8 @@ My personal layout and mods for the [Herdr](https://herdr.dev) app. This folder 
 `~/.config/herdr-app`; only my own files are tracked (see `.gitignore`), not the ones
 Herdr writes or ships itself.
 
+All keyboard shortcuts: [SHORTCUTS.md](SHORTCUTS.md).
+
 ## What's in it
 
 | Path | What |
