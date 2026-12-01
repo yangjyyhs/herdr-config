@@ -28,6 +28,8 @@ function find(node, id) {
 export default class Tabs extends View {
   init(_props, cx) {
     this.pressed = null;
+    this.merges = []; // tab merges in progress (see merge / tickMerge)
+    cx.timer.every(200, () => this.tickMerge());
     this.scroll = ScrollHandle.new();
     this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
     // Cmd-S (keys.json: jayson-tabs.panels). The tab bar is always shown, so it
@@ -36,6 +38,11 @@ export default class Tabs extends View {
       for (;;) {
         const c = await nextCommand();
         if (c === "panels") this.stepPanels();
+        else if (c === "merge_left") {
+          // Put the current tab beside the one on its left (same as dragging it there).
+          const sp = spaces().find((s) => s.active), k = sp?.tabs.findIndex((x) => x.active) ?? -1;
+          if (k > 0) this.merge(sp.tabs[k], sp.tabs[k - 1], cx);
+        }
         cx.notify();
       }
     });
@@ -128,14 +135,32 @@ export default class Tabs extends View {
     for (const terminal of terms) if (terms.length === 1 || !names[terminal]) names[terminal] = from.name;
     setShared(PANE_NAMES, names);
     for (const terminal of terms) run("terminal.park", { terminal });
-    // park is acknowledged first and applied when the core replies: give it a moment.
-    cx.timer.after(500, () => {
-      run("tab.select", { id: to.id });
-      if (target) run("pane.focus", { pane: target.pane });
-      cx.timer.after(150, () => {
-        for (const terminal of terms) run("terminal.keep", { terminal, place: "right" });
-      });
-    });
+    // park and keep are acknowledged first and applied when the core replies, and timers
+    // started from a mouse handler don't fire: the init-time ticker (tickMerge) finishes
+    // the move, checking each step, so a terminal is never left without a pane.
+    this.merges.push({ terms, to: to.id, target: target?.pane ?? null, phase: "parking", at: Date.now(), tries: 0, last: 0 });
+  }
+
+  tickMerge() {
+    const m = this.merges[0];
+    if (!m) return;
+    const now = Date.now();
+    const shownTerms = new Set(panes().map((p) => p.terminal).filter(Boolean));
+    const place = (where) => {
+      run("tab.select", { id: m.to });
+      if (m.target) run("pane.focus", { pane: m.target });
+      for (const terminal of m.terms.filter((x) => !shownTerms.has(x))) run("terminal.keep", { terminal, place: where });
+      m.last = now; m.tries++;
+    };
+    if (m.phase === "parking") {
+      if (m.terms.every((x) => !shownTerms.has(x))) { m.phase = "placing"; place("right"); }
+      else if (now - m.at > 4000) this.merges.shift(); // never parked: nothing moved, nothing lost
+      return;
+    }
+    if (m.terms.every((x) => shownTerms.has(x))) { this.merges.shift(); return; }
+    if (now - m.last < 700) return;
+    if (m.tries < 4) place("right");
+    else { place("tab"); this.merges.shift(); } // last resort: back as its own tab
   }
 
   render() {
