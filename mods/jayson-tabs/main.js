@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, nextCommand } from "herdr";
+import { spaces, panes, run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand } from "herdr";
 
 // Breathing light: a soft halo and a core that fade in and out natively (no timer).
 function breath(color, size = 8, period = 1800) {
@@ -13,6 +13,8 @@ function breath(color, size = 8, period = 1800) {
 // The active tab: filled with the same light blue as the focused window's border
 // (layouts/jayson.json pane.focus.color).
 const LIGHT_BLUE = "#4f97cf";
+// What each pane of a merged (split) tab was called: { terminal: tab name }.
+const PANE_NAMES = "tabs.paneNames";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -86,6 +88,56 @@ export default class Tabs extends View {
     localStorage.setItem("panels", JSON.stringify(this.panels));
   }
 
+  // A split tab's panes as segments inside its box: "1 · Claude │ 2 · zsh".
+  // Names come from the tabs they were merged from (shared "tabs.paneNames",
+  // by terminal), else the program. Click one to go to that pane.
+  segments(c, tabPanes, t) {
+    const names = shared(PANE_NAMES) ?? {};
+    const out = [];
+    tabPanes.forEach((p, k) => {
+      if (k) out.push(div().w(1).h(15).flex_none().bg(c.active ? LIGHT_BLUE + "55" : t.border));
+      const label = (p.terminal && names[p.terminal]) || String(k + 1);
+      const prog = p.program;
+      const on = c.active && p.focused;
+      out.push(h_flex().id(`seg-${p.pane}`).h(21).px(6).gap(5).rounded(5).items_center().flex_none()
+        .when(on, el => el.bg(LIGHT_BLUE + "30").text_color(t.foreground))
+        .when(!on, el => el.hover(s => s.bg(t.hover).text_color(t.foreground)))
+        .on_click((_e, cx) => { cx.stop_propagation(); if (!c.active) run("tab.select", { id: c.id }); run("pane.focus", { pane: p.pane }); })
+        .child(div().text_size(11.5).font_semibold().child(label))
+        .when(Boolean(prog?.icon), el => el.child(prog.tint ? svg(prog.icon).size(12).text_color(t.muted) : image(prog.icon).size(12)))
+        .when(Boolean(prog?.name) && !prog?.shell, el => el.child(div().max_w(90).truncate().text_size(12).child(prog.name)))
+        .when(p.status === "working", el => el.child(breath(t.working, 6)))
+        .when(p.status === "blocked", el => el.child(breath(t.blocked, 6, 900)))
+        .when(p.status === "done", el => el.child(div().size(6).rounded(3).bg(t.done))));
+    });
+    return out;
+  }
+
+  // Drop tab `from` on the middle of tab `to`: its terminals move to the right of
+  // `to`'s focused pane, so the two read side by side; `from` closes once empty.
+  // Each terminal keeps running (park takes its pane away, keep gives it a new one).
+  merge(from, to, cx) {
+    const ps = panes();
+    const terms = ps.filter((p) => p.tab === from.id && p.terminal).map((p) => p.terminal);
+    if (!terms.length) return;
+    const target = ps.find((p) => p.tab === to.id && p.focused && p.terminal) ?? ps.find((p) => p.tab === to.id && p.terminal);
+    // Remember what each pane was called, so the merged tab can show "1 │ 2".
+    const live = new Set(ps.map((p) => p.terminal).filter(Boolean));
+    const names = Object.fromEntries(Object.entries(shared(PANE_NAMES) ?? {}).filter(([k]) => live.has(k)));
+    for (const p of ps.filter((p) => p.tab === to.id && p.terminal)) names[p.terminal] ??= to.name;
+    for (const terminal of terms) if (terms.length === 1 || !names[terminal]) names[terminal] = from.name;
+    setShared(PANE_NAMES, names);
+    for (const terminal of terms) run("terminal.park", { terminal });
+    // park is acknowledged first and applied when the core replies: give it a moment.
+    cx.timer.after(500, () => {
+      run("tab.select", { id: to.id });
+      if (target) run("pane.focus", { pane: target.pane });
+      cx.timer.after(150, () => {
+        for (const terminal of terms) run("terminal.keep", { terminal, place: "right" });
+      });
+    });
+  }
+
   render() {
     const t = theme();
     const space = spaces().find(p => p.active);
@@ -103,27 +155,47 @@ export default class Tabs extends View {
     const item = (c, i) => {
       const program = panes().find(p => p.tab === c.id && p.program?.agent)?.program ?? panes().find(p => p.tab === c.id)?.program;
       const name = /^tb\d+$/.test(c.name) ? program?.name ?? "Terminal" : c.name;
+      const tabPanes = panes().filter(p => p.tab === c.id);
+      const split = tabPanes.length > 1;
       return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)
         // A rename or status dot on this or an earlier tab can push the active one out.
         .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active); cx.notify(); }))
         // The tab you're on: outlined in the window border's light blue, with a faint
         // tint and a light-blue bold name (no solid fill). The others melt into the bar.
         .relative()
-        .border(1).border_color(c.active ? LIGHT_BLUE : t.chrome).bg(c.active ? LIGHT_BLUE + "14" : t.chrome).text_color(c.active ? LIGHT_BLUE : t.dim)
+        // A split tab (several panes) is always boxed, its panes as segments inside.
+        .border(1).border_color(c.active ? LIGHT_BLUE : split ? t.input : t.chrome).bg(c.active ? LIGHT_BLUE + "14" : t.chrome).text_color(c.active ? LIGHT_BLUE : t.dim)
+        .when(split, el => el.px(4).gap(3))
         .when(c.active, el => el.font_semibold())
         .when(!c.active, el => el.hover(s => s.bg(t.hover).text_color(t.foreground)))
-        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
-        .on_mouse_up("left", () => {
-          const from = this.pressed; this.pressed = null;
-          if (from !== null && from !== i) run("tab.move", { id: shown[from].id, index: space.tabs.findIndex(x => x.id === c.id) + 1 });
-          else run("tab.select", { id: c.id });
+        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; this.over = null; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
+        // Dragging another tab over this one: its middle merges them side by side,
+        // its edges reorder (as before).
+        .on_mouse_move((e, cx) => {
+          if (this.pressed === null || this.pressed === i) { if (this.over) { this.over = null; cx.notify(); } return; }
+          const w = e.bounds?.width || 1, x = e.local_position?.x ?? w / 2;
+          const zone = x < w * 0.25 ? "before" : x > w * 0.75 ? "after" : "merge";
+          if (this.over?.i !== i || this.over?.zone !== zone) { this.over = { i, zone }; cx.notify(); }
         })
+        .on_mouse_up("left", (_e, cx) => {
+          const from = this.pressed, over = this.over; this.pressed = null; this.over = null;
+          if (from !== null && from !== i && over?.i === i && over.zone === "merge") this.merge(shown[from], c, cx);
+          else if (from !== null && from !== i) run("tab.move", { id: shown[from].id, index: space.tabs.findIndex(x => x.id === c.id) + 1 });
+          else run("tab.select", { id: c.id });
+          cx.notify();
+        })
+        .when(this.pressed === i && Boolean(this.over), el => el.opacity(0.5))
+        .when(this.over?.i === i && this.over.zone === "merge", el => el.border_color(t.accent).bg(t.accent + "26").text_color(t.foreground)
+          .child(div().absolute().top(-1).right(-1).px(4).h(14).flex().items_center().rounded(4).bg(t.accent).text_size(10).font_bold().text_color(t.accent_foreground).child("⇆")))
+        .when(this.over?.i === i && this.over.zone !== "merge", el => el.child(div().absolute().top(4).bottom(4).w(2).rounded(1).bg(t.accent)
+          .when(this.over.zone === "before", b => b.left(-3)).when(this.over.zone === "after", b => b.right(-3))))
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
-        .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
-        .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
-        .when(c.status === "working", el => el.child(breath(t.working, 7)))
-        .when(c.status === "blocked", el => el.child(breath(t.blocked, 6, 900)))
-        .when(c.status === "done", el => el.child(div().size(6).rounded(3).bg(t.done)))
+        .when(split, el => el.children(this.segments(c, tabPanes, t)))
+        .when(!split && Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
+        .when(!split, el => el.child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name)))
+        .when(!split && c.status === "working", el => el.child(breath(t.working, 7)))
+        .when(!split && c.status === "blocked", el => el.child(breath(t.blocked, 6, 900)))
+        .when(!split && c.status === "done", el => el.child(div().size(6).rounded(3).bg(t.done)))
         .when(c.active, el => el.child(div().id(`close-${c.id}`).text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
     };
     const root = layout(), sidebar = find(root, "sidebar"), w = window();
@@ -145,7 +217,7 @@ export default class Tabs extends View {
         }).child(svg(icon).size(14)).child(label);
     };
     return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
-      .on_mouse_up("left", () => { this.pressed = null; })
+      .on_mouse_up("left", (_e, cx) => { this.pressed = null; if (this.over) { this.over = null; cx.notify(); } })
       .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next"); })
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
