@@ -1,13 +1,17 @@
 // Editable file pane (Jayson): opened from jayson-files. ⌘S / Ctrl+S or the Save
 // button writes the file; a dot in the header means unsaved changes. Another
 // file clicked in the tree comes in through shared "editor.open".
-// ⌘F opens a find bar (keys.json "mod:jayson-editor"): Enter / Shift+Enter (or
-// ⌘G / ⌘⇧G) step through matches, Esc closes. The built-in Editor exposes no
-// selection or scroll API, so while a query is typed the body shows a read-only
-// view of the file with every match highlighted and the current one scrolled into view.
+//
+// Find / Replace, like Cursor: ⌘F opens a floating widget at the top right
+// (⌘⌥F with Replace open). Aa = match case, ab = whole word, .* = regex.
+// Find box: Enter / ⇧Enter (or ⌘G / ⌘⇧G) next / previous. Replace box: Enter
+// replaces the current match, ⌘Enter replaces all ($1… work with regex). Esc closes.
+// The built-in Editor exposes no selection or scroll API, so while a query is typed
+// the body shows a read-only, syntax-coloured view with every match highlighted.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { props, panes, readTextFile, writeTextFile, theme, settings, shared, home, nextCommand } from "herdr";
+import { tokens, SYNTAX } from "./highlight.js";
 
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html", py: "python", md: "markdown" };
 const LIMIT = 1000000;
@@ -21,6 +25,7 @@ function shown(p) {
 }
 
 const untab = (s) => s.replace(/\t/g, "    ");
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export default class FileEditor extends View {
   init(_props, cx) {
@@ -31,26 +36,33 @@ export default class FileEditor extends View {
     this.error = null;
     this.note = null;
     this.lastOpen = shared("editor.open")?.at ?? 0;
-    // Find bar.
+    // Find / Replace widget.
     this.findOpen = false;
-    this.findFocused = false;
-    this.caseSensitive = false;
+    this.replaceOpen = false;
+    this.focusedField = null; // "find" | "replace"
+    this.opt = { caseSensitive: false, wholeWord: false, regex: false };
+    this.reError = null;
     this.lines = [];
     this.matches = []; // { line, start, end }
     this.byLine = new Map(); // line -> indices into matches
     this.cur = -1;
     this.findList = VirtualListScrollHandle.new();
-    this.findInput = InputState.new({ placeholder: "在檔案中搜尋" });
+    this.findInput = InputState.new({ placeholder: "Find" });
     this.findInput.on("change", (_e, cx) => { this.search(true); cx.notify(); });
     this.findInput.on("submit", (e, cx) => { this.step(e?.shift ? -1 : 1); cx.notify(); });
-    this.findInput.on("focus", (_e, cx) => { this.findFocused = true; cx.notify(); });
-    this.findInput.on("blur", (_e, cx) => { this.findFocused = false; cx.notify(); });
+    this.findInput.on("focus", (_e, cx) => { this.focusedField = "find"; cx.notify(); });
+    this.findInput.on("blur", (_e, cx) => { if (this.focusedField === "find") this.focusedField = null; cx.notify(); });
+    this.replaceInput = InputState.new({ placeholder: "Replace" });
+    this.replaceInput.on("submit", (e, cx) => { e?.secondary ? this.replaceAll() : this.replaceOne(); cx.notify(); });
+    this.replaceInput.on("focus", (_e, cx) => { this.focusedField = "replace"; cx.notify(); });
+    this.replaceInput.on("blur", (_e, cx) => { if (this.focusedField === "replace") this.focusedField = null; cx.notify(); });
     this.load(props()?.file, cx);
     // The code editor (gpui-component Input) binds cmd-f to its own search deep in the
     // focus path, so keys.json and on_key_down never see it. Bindings in the same
     // contexts, installed later, take precedence; on_action on the root catches them.
     cx.bind_keys(["Input", "Editor", "JaysonEditor"].flatMap((context) => [
       { keystroke: "cmd-f", action: "jayson-editor-find", context },
+      { keystroke: "cmd-alt-f", action: "jayson-editor-replace", context },
       { keystroke: "cmd-g", action: "jayson-editor-find-next", context },
       { keystroke: "cmd-shift-g", action: "jayson-editor-find-prev", context },
     ]));
@@ -59,9 +71,10 @@ export default class FileEditor extends View {
       for (;;) {
         const c = await nextCommand();
         if (c === "save") this.save(cx);
-        else if (c === "find") this.openFind();
-        else if (c === "find_next") this.findOpen ? this.step(1) : this.openFind();
-        else if (c === "find_prev") this.findOpen ? this.step(-1) : this.openFind();
+        else if (c === "find") this.openFind(false);
+        else if (c === "replace") this.openFind(true);
+        else if (c === "find_next") this.findOpen ? this.step(1) : this.openFind(false);
+        else if (c === "find_prev") this.findOpen ? this.step(-1) : this.openFind(false);
         cx.notify();
       }
     });
@@ -120,14 +133,16 @@ export default class FileEditor extends View {
     });
   }
 
-  // ---- find ----
+  // ---- find / replace ----
 
-  openFind() {
+  openFind(withReplace) {
     if (!this.state) return;
     this.findOpen = true;
-    this.findInput.focus();
-    const q = this.findInput.value();
-    if (q) try { this.findInput.set_selected_range({ start: 0, end: q.length }); } catch {}
+    if (withReplace) this.replaceOpen = true;
+    const input = withReplace ? this.replaceInput : this.findInput;
+    input.focus();
+    const q = input.value();
+    if (q) try { input.set_selected_range({ start: 0, end: q.length }); } catch {}
     this.search(false);
   }
 
@@ -138,31 +153,39 @@ export default class FileEditor extends View {
     this.byLine = new Map();
     this.lines = [];
     this.cur = -1;
+    this.reError = null;
     if (refocus) this.handle.focus();
+  }
+
+  // The query as a regex (global), honouring case / whole word / regex; null if none.
+  pattern() {
+    const q = this.findInput.value();
+    if (!q) return null;
+    let src = this.opt.regex ? q : escapeRe(q);
+    if (this.opt.wholeWord) src = `\\b(?:${src})\\b`;
+    try { this.reError = null; return new RegExp(src, this.opt.caseSensitive ? "g" : "gi"); }
+    catch (e) { this.reError = "Invalid regex"; return null; }
   }
 
   // Recomputes matches against the editor's current text. `fresh` (the query
   // changed) starts at the first match; otherwise it keeps the position.
   search(fresh) {
-    const q = this.findInput.value();
     const prev = this.matches[this.cur];
     this.matches = [];
     this.byLine = new Map();
-    this.lines = this.state && q ? this.state.value().split("\n") : [];
     this.truncated = false;
-    if (!q || !this.state) { this.cur = -1; return; }
-    const needle = this.caseSensitive ? q : q.toLowerCase();
+    const re = this.state ? this.pattern() : null;
+    this.lines = this.state && this.findInput.value() ? this.state.value().split("\n") : [];
+    if (!re) { this.cur = -1; return; }
     outer: for (let i = 0; i < this.lines.length; i++) {
-      const raw = this.lines[i];
-      let hay = this.caseSensitive ? raw : raw.toLowerCase();
-      if (hay.length !== raw.length) hay = raw; // lowercasing changed lengths; fall back to exact
-      let from = 0, at;
-      while ((at = hay.indexOf(needle, from)) !== -1) {
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(this.lines[i])) !== null) {
+        if (m[0] === "") { re.lastIndex++; continue; }
         if (this.matches.length >= MAX_MATCHES) { this.truncated = true; break outer; }
         if (!this.byLine.has(i)) this.byLine.set(i, []);
         this.byLine.get(i).push(this.matches.length);
-        this.matches.push({ line: i, start: at, end: at + needle.length });
-        from = at + Math.max(1, needle.length);
+        this.matches.push({ line: i, start: m.index, end: m.index + m[0].length });
       }
     }
     if (!this.matches.length) { this.cur = -1; return; }
@@ -185,59 +208,129 @@ export default class FileEditor extends View {
     if (m) this.findList.scroll_to_item(m.line, "center");
   }
 
+  // What one match becomes: the replace text, with $1… expanded in regex mode.
+  replacement(text) {
+    const r = this.replaceInput.value();
+    if (!this.opt.regex) return r;
+    const re = this.pattern();
+    if (!re) return r;
+    return text.replace(new RegExp(re.source, re.flags.replace("g", "")), r);
+  }
+
+  setText(text) {
+    this.state.set_value(text);
+    this.dirty = text !== this.saved;
+  }
+
+  replaceOne() {
+    const m = this.matches[this.cur];
+    if (!m || !this.state) return;
+    const lines = this.state.value().split("\n");
+    const line = lines[m.line];
+    lines[m.line] = line.slice(0, m.start) + this.replacement(line.slice(m.start, m.end)) + line.slice(m.end);
+    const keep = this.cur;
+    this.setText(lines.join("\n"));
+    this.search(true);
+    // Stay at the same place: the next match is now at the old index.
+    if (this.matches.length) { this.cur = Math.min(keep, this.matches.length - 1); this.reveal(); }
+    this.note = "Replaced 1";
+  }
+
+  replaceAll() {
+    const re = this.pattern();
+    if (!re || !this.state || !this.matches.length) return;
+    const n = this.matches.length;
+    const r = this.replaceInput.value();
+    const text = this.state.value().split("\n").map((l) => l.replace(re, this.opt.regex ? r : () => r)).join("\n");
+    this.setText(text);
+    this.search(true);
+    this.note = `Replaced ${n}`;
+  }
+
+  // One line of the read-only view: syntax colours, matches highlighted on top.
   findRow(i, t, gutter) {
     const raw = this.lines[i] ?? "";
-    const idx = this.byLine.get(i);
+    const idx = this.byLine.get(i) ?? [];
     const curLine = this.matches[this.cur]?.line === i;
+    // Cut the syntax tokens at match boundaries.
+    const marks = idx.map((k) => ({ ...this.matches[k], on: k === this.cur }));
     const parts = [];
-    if (idx) {
-      let pos = 0;
-      for (const k of idx) {
-        const m = this.matches[k];
-        if (m.start > pos) parts.push(div().flex_none().whitespace_nowrap().child(untab(raw.slice(pos, m.start))));
-        const on = k === this.cur;
-        parts.push(div().flex_none().whitespace_nowrap().rounded(2)
-          .bg(on ? t.accent : t.selection).text_color(on ? t.accent_foreground : t.foreground)
-          .child(untab(raw.slice(m.start, m.end))));
-        pos = m.end;
+    let pos = 0;
+    for (const tok of tokens(raw, this.file)) {
+      const end = pos + tok.text.length;
+      let p = pos;
+      while (p < end) {
+        const m = marks.find((x) => x.start <= p && p < x.end);
+        const next = m ? Math.min(end, m.end) : Math.min(end, ...marks.filter((x) => x.start > p).map((x) => x.start), end);
+        const text = untab(raw.slice(p, next));
+        const color = SYNTAX[tok.kind] ?? t.foreground;
+        parts.push(div().flex_none().whitespace_nowrap()
+          .when(Boolean(m), (el) => el.rounded(2).bg(m.on ? "#f5a62366" : "#f5a62326").border_1().border_color(m.on ? "#f5a623" : "#f5a62300"))
+          .text_color(color).when(tok.kind === "comment", (el) => el.italic())
+          .child(text));
+        p = next;
       }
-      if (pos < raw.length) parts.push(div().flex_none().whitespace_nowrap().child(untab(raw.slice(pos))));
-    } else if (raw) parts.push(div().flex_none().whitespace_nowrap().text_color(t.muted).child(untab(raw)));
+      pos = end;
+    }
     return h_flex().h(ROW).w_full().items_center().overflow_hidden().cursor_pointer()
       .when(curLine, (el) => el.bg(t.hover))
       .child(div().w(gutter).flex_none().pr(12).text_right().text_color(curLine ? t.foreground : t.dim).child(String(i + 1)))
       .children(parts);
   }
 
-  findBar(t) {
+  // The floating Find / Replace widget (top right, like Cursor).
+  findWidget(t) {
     const q = this.findInput.value();
     const n = this.matches.length;
-    const count = !q ? "" : n ? `${this.cur + 1} / ${n}${this.truncated ? "+" : ""}` : "無結果";
-    const icon = (id, file, enabled, action) => div().id(id).size(24).flex_none().flex().items_center().justify_center().rounded(6)
+    const count = this.reError ? this.reError : !q ? "No results" : n ? `${this.cur + 1} of ${n}${this.truncated ? "+" : ""}` : "No results";
+    const bad = Boolean(this.reError) || (q && !n);
+    const icon = (id, file, enabled, action, tip) => div().id(id).size(22).flex_none().flex().items_center().justify_center().rounded(4)
       .text_color(enabled ? t.muted : t.dim).when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)))
-      .on_click((_e, cx) => { if (enabled) { action(); cx.notify(); } })
+      .tooltip(tip).on_click((_e, cx) => { if (enabled) { action(); cx.notify(); } })
       .child(svg(ICON + file).size(14));
-    return h_flex().h(36).flex_none().px(10).gap(6).items_center().border_b(1).border_color(t.border).bg(t.chrome).text_size(12.5)
-      .child(h_flex().id("find-field").flex_1().min_w(0).max_w(420).h(26).px(8).gap(6).items_center().rounded(6).border_1()
-        .border_color(this.findFocused ? t.accent : t.input).bg(t.background).cursor_text()
-        .on_click((_e, cx) => { this.findInput.focus(); cx.notify(); })
-        .child(svg(ICON + "search.svg").size(13).flex_none().text_color(t.dim))
-        .child(Input.new(this.findInput).flex_1().min_w(0).h_full().text_size(12.5).text_color(t.foreground))
-        .child(div().flex_none().text_size(11.5).text_color(q && !n ? t.ansi1 : t.dim).child(count)))
-      .child(div().id("find-case").h(24).px(6).flex_none().flex().items_center().rounded(6).text_size(11.5).font_semibold().cursor_pointer()
-        .bg(this.caseSensitive ? t.selected : t.chrome).text_color(this.caseSensitive ? t.foreground : t.dim)
-        .hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .on_click((_e, cx) => { this.caseSensitive = !this.caseSensitive; this.search(false); cx.notify(); })
-        .child("Aa"))
-      .child(icon("find-prev", "chevron-up.svg", n > 0, () => this.step(-1)))
-      .child(icon("find-next", "chevron-down.svg", n > 0, () => this.step(1)))
-      .child(div().flex_1())
-      .child(icon("find-close", "x.svg", true, () => this.closeFind()));
+    const toggle = (id, label, key, tip, extra) => div().id(id).h(18).px(3).flex_none().flex().items_center().rounded(3).cursor_pointer()
+      .text_size(11).font_semibold().tooltip(tip)
+      .border_1().border_color(this.opt[key] ? t.accent : "#00000000")
+      .bg(this.opt[key] ? t.accent + "33" : "#00000000").text_color(this.opt[key] ? t.foreground : t.dim)
+      .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => { this.opt[key] = !this.opt[key]; this.search(false); cx.notify(); })
+      .when(Boolean(extra), extra).child(label);
+    const field = (id, state, focused, trailing, width) => h_flex().id(id).w(width).h(26).pl(6).pr(3).gap(4).items_center().rounded(4)
+      .border_1().border_color(focused ? t.accent : bad && id === "find-field" ? t.ansi1 + "aa" : t.input).bg(t.background).cursor_text()
+      .on_click((_e, cx) => { state.focus(); cx.notify(); })
+      .child(Input.new(state).flex_1().min_w(0).h_full().text_size(12.5).text_color(t.foreground))
+      .children(trailing);
+    const findRow = h_flex().gap(4).items_center()
+      .child(field("find-field", this.findInput, this.focusedField === "find", [
+        toggle("opt-case", "Aa", "caseSensitive", "Match Case"),
+        toggle("opt-word", "ab", "wholeWord", "Match Whole Word", (el) => el.underline()),
+        toggle("opt-regex", ".*", "regex", "Use Regular Expression"),
+      ], 250))
+      .child(div().w(70).flex_none().text_size(11.5).text_color(bad ? t.ansi1 : t.muted).truncate().child(count))
+      .child(icon("find-prev", "chevron-up.svg", n > 0, () => this.step(-1), "Previous Match (⇧Enter)"))
+      .child(icon("find-next", "chevron-down.svg", n > 0, () => this.step(1), "Next Match (Enter)"))
+      .child(icon("find-close", "x.svg", true, () => this.closeFind(), "Close (Esc)"));
+    const textBtn = (id, label, enabled, action, tip) => div().id(id).h(22).px(6).flex_none().flex().items_center().rounded(4)
+      .text_size(11.5).text_color(enabled ? t.muted : t.dim).tooltip(tip)
+      .when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)))
+      .on_click((_e, cx) => { if (enabled) { action(); cx.notify(); } }).child(label);
+    const replaceRow = h_flex().gap(4).items_center()
+      .child(field("replace-field", this.replaceInput, this.focusedField === "replace", [], 250))
+      .child(textBtn("rep-one", "Replace", n > 0, () => this.replaceOne(), "Replace (Enter)"))
+      .child(textBtn("rep-all", "All", n > 0, () => this.replaceAll(), "Replace All (⌘Enter)"));
+    return h_flex().id("find-widget").absolute().top(6).right(18).gap(2).items_start().p(4).rounded(6)
+      .bg(t.popover).border_1().border_color(t.input).shadow_md().text_color(t.foreground)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .child(div().id("rep-toggle").w(18).flex_none().self_stretch().flex().items_center().justify_center().rounded(3).cursor_pointer()
+        .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Toggle Replace (⌘⌥F)")
+        .on_click((_e, cx) => { this.replaceOpen = !this.replaceOpen; if (this.replaceOpen) this.replaceInput.focus(); cx.notify(); })
+        .child(svg(ICON + (this.replaceOpen ? "chevron-down.svg" : "chevron-right.svg")).size(12)))
+      .child(v_flex().gap(4).child(findRow).when(this.replaceOpen, (el) => el.child(replaceRow)));
   }
 
   findView(t) {
     const gutter = String(this.lines.length).length * 8 + 22;
-    return div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(13).text_color(t.foreground)
+    return div().size_full().relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(13).text_color(t.foreground)
       .child(v_virtual_list("find-lines", this.lines.length, ROW, (i) => "L" + i,
         (range) => { const out = []; for (let i = range.start; i < range.end; i++) out.push(this.findRow(i, t, gutter)); return out; })
         .track_scroll(this.findList).size_full()
@@ -266,13 +359,14 @@ export default class FileEditor extends View {
       .bg(on ? t.solid : t.raised).text_color(on ? t.solid_foreground : t.muted)
       .cursor_pointer().hover((s) => s.opacity(0.85)).on_click(action).child(label);
     return v_flex().id("editor").key_context("JaysonEditor").track_focus(this.handle).size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
-      .on_action("jayson-editor-find", (_e, cx) => { this.openFind(); cx.notify(); })
-      .on_action("jayson-editor-find-next", (_e, cx) => { this.findOpen ? this.step(1) : this.openFind(); cx.notify(); })
-      .on_action("jayson-editor-find-prev", (_e, cx) => { this.findOpen ? this.step(-1) : this.openFind(); cx.notify(); })
+      .on_action("jayson-editor-find", (_e, cx) => { this.openFind(false); cx.notify(); })
+      .on_action("jayson-editor-replace", (_e, cx) => { this.openFind(true); cx.notify(); })
+      .on_action("jayson-editor-find-next", (_e, cx) => { this.findOpen ? this.step(1) : this.openFind(false); cx.notify(); })
+      .on_action("jayson-editor-find-prev", (_e, cx) => { this.findOpen ? this.step(-1) : this.openFind(false); cx.notify(); })
       .on_key_down((e, cx) => {
         const mod = e.modifiers.platform || e.modifiers.control;
         if (mod && e.key === "s") { cx.stop_propagation(); this.save(cx); }
-        else if (mod && e.key === "f") { cx.stop_propagation(); this.openFind(); cx.notify(); }
+        else if (mod && e.key === "f") { cx.stop_propagation(); this.openFind(Boolean(e.modifiers.alt)); cx.notify(); }
         else if (this.findOpen && e.key === "escape") { cx.stop_propagation(); this.closeFind(); cx.notify(); }
       })
       .child(h_flex().h(34).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
@@ -281,10 +375,12 @@ export default class FileEditor extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(this.note ?? shown(this.file)))
         .when(Boolean(this.state), (el) => el.child(btn("save", "儲存 ⌘S", this.dirty, (_e, cx) => this.save(cx))))
         .when(Boolean(this.state) && this.dirty, (el) => el.child(btn("revert", "還原", false, (_e, cx) => this.load(this.file, cx)))))
-      .when(this.findOpen && Boolean(this.state), (el) => el.child(this.findBar(t)))
-      .child(!this.state
-        ? div().p(14).text_color(t.dim).child(this.error ?? "讀取中…")
-        : finding ? this.findView(t)
-        : Editor.new(this.state).flex_1().min_h(0));
+      // The body; the find widget floats over its top-right corner.
+      .child(div().flex_1().min_h(0).relative()
+        .child(!this.state
+          ? div().p(14).text_color(t.dim).child(this.error ?? "讀取中…")
+          : finding ? this.findView(t)
+          : Editor.new(this.state).size_full())
+        .when(this.findOpen && Boolean(this.state), (el) => el.child(this.findWidget(t))));
   }
 }
