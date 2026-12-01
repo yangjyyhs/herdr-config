@@ -1,6 +1,6 @@
 #!/bin/sh
-# Prints the model the Claude Code session in a Herdr terminal last answered with
-# (e.g. claude-opus-5-5), or nothing.
+# Prints the model the Claude Code session in a Herdr terminal last answered with,
+# then the name it was given with /rename (empty line if none).
 # Usage: claude-model.sh <terminal address> <cwd>
 t=$(printf '%s' "$1" | tr -cd 'A-Za-z0-9_-')
 cwd="$2"
@@ -13,4 +13,6 @@ if [ -z "$f" ] || [ ! -f "$f" ]; then
   f=$(ls -t -- "$dir"/*.jsonl 2>/dev/null | head -n 1)
 fi
 [ -n "$f" ] && [ -f "$f" ] || exit 0
+# Line 1: the model its last answer used. Line 2: the session's name from /rename, if any.
 tail -n 400 "$f" | grep -o '"model":"[^"]*"' | grep -v synthetic | tail -n 1 | sed 's/"model":"//; s/"$//'
+grep -o '"type":"agent-name","agentName":"[^"]*"' "$f" | tail -n 1 | sed 's/.*"agentName":"//; s/"$//'

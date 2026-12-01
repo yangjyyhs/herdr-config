@@ -17,6 +17,10 @@ case "$ev" in
     rm -f "$d"/*.json "$d"/.pending-*
     # Remember this session's transcript, so Herdr's status bar can show the model.
     printf '%s' "$in" | jq -r '.transcript_path // empty' > "$d/.transcript" 2>/dev/null ;;
+  touch)
+    # Each prompt: keep the transcript pointer current (resumes and forks change it).
+    printf '%s' "$in" | jq -r '.transcript_path // empty' > "$d/.transcript.tmp" 2>/dev/null \
+      && [ -s "$d/.transcript.tmp" ] && mv "$d/.transcript.tmp" "$d/.transcript" || rm -f "$d/.transcript.tmp" ;;
   pre)
     # The Agent tool call carries the description; SubagentStart doesn't.
     printf '%s' "$in" | jq -c '{desc: (.tool_input.description // ""), type: (.tool_input.subagent_type // "")}' \

@@ -206,6 +206,7 @@ export default class Agents extends View {
     // Each Claude agent's permission mode (Plan / Auto / Accept …): address -> label.
     this.modes = {};
     this.models = {}; // address -> model id (claude-opus-5-5)
+    this.titles = {}; // address -> the name Claude Code was given with /rename
     this.scanModes(cx);
     cx.timer.every(4000, (cx) => this.scanModes(cx));
     this.loadClaudeSubs(cx);
@@ -393,7 +394,7 @@ export default class Agents extends View {
     this.scanningModes = true;
     const cwds = new Map(panes().map((p) => [p.pane, p.cwd]));
     cx.spawn(async (cx) => {
-      const next = {}, models = {};
+      const next = {}, models = {}, titles = {};
       for (const a of list) {
         try {
           const r = await hc(["read", a.address]);
@@ -403,13 +404,14 @@ export default class Agents extends View {
         // The model its last answer used (follows /model), from its transcript.
         try {
           const r = await exec("/bin/sh", [`${appHome()}/mods/jayson-workspace-status/claude-model.sh`, a.address, cwds.get(a.pane) ?? ""], { timeout: 5000 });
-          const id = r.stdout.trim();
+          const [id, title] = r.stdout.split("\n").map((s) => s.trim());
           if (id) models[a.address] = id;
+          if (title) titles[a.address] = title;
         } catch {}
       }
       this.scanningModes = false;
-      if (JSON.stringify(next) !== JSON.stringify(this.modes) || JSON.stringify(models) !== JSON.stringify(this.models)) {
-        this.modes = next; this.models = models; cx.notify();
+      if (JSON.stringify(next) !== JSON.stringify(this.modes) || JSON.stringify(models) !== JSON.stringify(this.models) || JSON.stringify(titles) !== JSON.stringify(this.titles)) {
+        this.modes = next; this.models = models; this.titles = titles; cx.notify();
       }
     });
   }
@@ -628,7 +630,9 @@ export default class Agents extends View {
       // The name is the folder it runs in (its last part); the program when that's unknown.
       const cwd = cwdOf.get(a.pane) ?? null;
       // A name the person gave (right-click → Rename) wins.
-      const name = (shared(NAMES_KEY) ?? {})[a.address] || folderName(cwd) || a.program?.name || a.app || label(a);
+      // Herdr rename, then Claude Code /rename, then the folder.
+      const given = (shared(NAMES_KEY) ?? {})[a.address] || this.titles[a.address];
+      const name = given || folderName(cwd) || a.program?.name || a.app || label(a);
       return h_flex()
         .id(`ag-${a.address}`)
         .px(8)
@@ -659,8 +663,9 @@ export default class Agents extends View {
         .child(v_flex().flex_1().min_w(0).gap(1)
           .when(Boolean(this.modes[a.address] || this.models[a.address]), (el) => el.child(this.metaLine(t, a.address)))
           .child(h_flex().min_w(0).gap(6).items_center()
-            .child(div().flex_shrink(0).max_w(130).truncate().text_color(idle ? t.muted : t.foreground).child(name))
-            .child(div().flex_1().min_w(0).truncate().text_right().text_size(10.5).text_color(t.dim).tooltip(cwd ?? "").child(shortPath(cwd)))))
+            .child(div().when(Boolean(given), (el) => el.flex_1().min_w(0)).when(!given, (el) => el.flex_shrink(0).max_w(130)).truncate().tooltip(given ? (cwd ?? "") : "").text_color(idle ? t.muted : t.foreground).child(name))
+            // Named: the name says it; the path only when it has none.
+            .when(!given, (el) => el.child(div().flex_1().min_w(0).truncate().text_right().text_size(10.5).text_color(t.dim).tooltip(cwd ?? "").child(shortPath(cwd))))))
         .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
         .when(subs.length > 0, el => el.child(fold(a, subs)))
         .when(this.hovered === a.address, el => el.child(pin))

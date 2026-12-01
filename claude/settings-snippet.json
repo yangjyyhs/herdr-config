@@ -45,6 +45,16 @@
           }
         ]
       }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/herdr-subagents.sh touch 2>/dev/null || true"
+          }
+        ]
+      }
     ]
   }
 }
