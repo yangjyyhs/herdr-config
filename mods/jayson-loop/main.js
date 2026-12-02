@@ -150,7 +150,14 @@ export default class Loop extends View {
           .child(c.dir?.startsWith("/") ? shortPath(c.dir) : `~/.config/herdr-app/${c.dir ?? DEFAULT_DIR}`))
         .child(h_flex().gap(8)
           .child(btn("ls-pick", "📁 Choose folder…", (_e, cx) => cx.spawn(async (cx) => {
-            const dir = await pickFolder({ prompt: "Choose" }).catch(() => null);
+            // macOS's own folder chooser, opened at the folder in use (Herdr's pickFolder
+            // can't take a starting folder). Cancel → null.
+            const start = c.dir?.startsWith("/") ? c.dir : `${appHome()}/${c.dir ?? DEFAULT_DIR}`;
+            const dir = await exec("osascript", ["-e", "on run argv", "-e", "tell me to activate",
+              "-e", 'return POSIX path of (choose folder with prompt "Folder for the loop" default location (POSIX file (item 1 of argv)))',
+              "-e", "end run", start], { timeout: 600000 })
+              .then((r) => (r.code === 0 ? r.stdout.trim().replace(/\/$/, "") || null : null))
+              .catch(() => pickFolder({ prompt: "Choose" }).catch(() => null));
             if (dir) set({ dir });
             cx.notify();
           })))))
