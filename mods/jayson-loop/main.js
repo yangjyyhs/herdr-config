@@ -206,7 +206,7 @@ export default class Loop extends View {
         .child(div().id("loop-on").h(20).px(8).flex().items_center().rounded(5).text_size(11.5).cursor_pointer()
           .bg(t.raised).border_1().border_color(t.input).text_color(t.muted)
           .hover((s) => s.text_color(t.foreground).border_color(t.accent))
-          .tooltip("Turn the loop back on").on_click(() => this.setOn(true)).child("▶ aespa"));
+          .tooltip("Turn the loop back on").on_click(() => this.setOn(true)).child("▶ Play"));
     }
     const corner = (id, label, tip, action, right) => div().id(id).absolute().top(6).right(right).size(24).rounded(6).flex().items_center().justify_center()
       .bg("#000000aa").text_color("#ffffff").text_size(13).cursor_pointer().hover((s) => s.bg("#000000dd"))

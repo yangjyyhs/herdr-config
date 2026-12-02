@@ -279,10 +279,10 @@ export default class WorkspaceStatus extends View {
     });
   }
 
-  // The repo ticker: every repo's name, branch, pull?, commit?, scrolling left without
+  // The repo ticker: every repo's name, branch, pull?, commit?, push?, scrolling left without
   // stopping. Click: its settings.
   ticker(t) {
-    const list = Object.values(this.repos).sort((a, b) => b.behind - a.behind || b.changes - a.changes || a.name.localeCompare(b.name));
+    const list = Object.values(this.repos).sort((a, b) => b.behind - a.behind || b.changes - a.changes || b.ahead - a.ahead || a.name.localeCompare(b.name));
     const open = () => openOverlay({ mod: "jayson-workspace-status", kind: "dialog", width: 520, height: 545, props: { config: true } });
     const pill = chip(t, h_flex().id("repo-ticker")).flex_1().min_w(0).pl(10).pr(0).gap(8)
       .overflow_hidden()
@@ -293,10 +293,13 @@ export default class WorkspaceStatus extends View {
     const item = (r) => {
       const pull = !r.upstream ? seg("no remote", t.dim) : r.behind ? seg(`↓ ${r.behind} to pull`, t.ansi3, true) : seg("✓ no pull", t.ansi2);
       const commit = r.changes ? seg(`● ${r.changes} to commit`, t.ansi1, true) : seg("✓ committed", t.ansi2);
+      // Push: commits on this branch the remote doesn't have yet.
+      const push = !r.upstream ? null : r.ahead ? seg(`↑ ${r.ahead} to push`, t.ansi4, true) : seg("✓ pushed", t.ansi2);
       return h_flex().flex_none().gap(8).items_center().pr(GAP)
         .child(seg(r.name, t.foreground, true)).child(seg(r.branch, t.dim))
         .child(seg("│", t.border)).child(pull)
-        .child(seg("│", t.border)).child(commit);
+        .child(seg("│", t.border)).child(commit)
+        .when(Boolean(push), (el) => el.child(seg("│", t.border)).child(push));
     };
     // Enough copies of the line to fill the view while one slides out.
     const copies = Math.max(2, this.stripW ? Math.ceil(this.viewW / this.stripW) + 1 : 2);
