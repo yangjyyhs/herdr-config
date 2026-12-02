@@ -19,7 +19,6 @@ import { props, theme, exec, appHome, home, checking, shared, setShared, openOve
 const KEY = "loop.bag";
 const CONFIG = "loop.config";
 const DEFAULT_DIR = "Aespa";
-const PRESETS = ["Aespa", "NBA"]; // folders at the top of the Herdr home, one click in the settings
 const LINK = "backgrounds/.loop-folder";
 const BLOCK = "aespa-loop"; // the layout block this sits in (resized when turned off / on)
 const BAR = 30;
@@ -147,20 +146,10 @@ export default class Loop extends View {
         .child(btn("ls-done", "Done", () => closeOverlay(props().overlay), true)))
       .child(v_flex().gap(6)
         .child(div().text_size(11.5).text_color(t.dim).child("Folder"))
-        // One click for the folders that live in the Herdr repo.
-        .child(h_flex().gap(4).p(3).rounded(8).bg(t.surface).border_1().border_color(t.border)
-          .children(PRESETS.map((name) => {
-            const on = (c.dir ?? DEFAULT_DIR) === name;
-            return div().id(`ls-preset-${name}`).flex_1().h(26).flex().items_center().justify_center().rounded(6).text_size(12.5).cursor_pointer()
-              .bg(on ? t.raised : "#00000000").text_color(on ? t.foreground : t.muted)
-              .when(on, (el) => el.font_semibold().shadow_xs())
-              .hover((s) => s.text_color(t.foreground))
-              .on_click(() => set({ dir: name === DEFAULT_DIR ? null : name })).child(name);
-          })))
         .child(div().px(10).py(7).rounded(6).bg(t.surface).border_1().border_color(t.border).truncate().text_size(12).text_color(t.muted)
           .child(c.dir?.startsWith("/") ? shortPath(c.dir) : `~/.config/herdr-app/${c.dir ?? DEFAULT_DIR}`))
         .child(h_flex().gap(8)
-          .child(btn("ls-pick", "📁 Another folder…", (_e, cx) => cx.spawn(async (cx) => {
+          .child(btn("ls-pick", "📁 Choose folder…", (_e, cx) => cx.spawn(async (cx) => {
             const dir = await pickFolder({ prompt: "Choose" }).catch(() => null);
             if (dir) set({ dir });
             cx.notify();
@@ -219,7 +208,7 @@ export default class Loop extends View {
       .on_click((_e, cx) => { cx.stop_propagation(); action(); })
       .child(label);
     const gear = corner("loop-gear", "⚙", "Folder and timing",
-      () => openOverlay({ mod: "jayson-loop", kind: "dialog", width: 420, height: config().mode === "plays" ? 450 : 380, props: { settings: true } }), 6);
+      () => openOverlay({ mod: "jayson-loop", kind: "dialog", width: 420, height: config().mode === "plays" ? 410 : 340, props: { settings: true } }), 6);
     const power = corner("loop-power", "⏻", "Turn the loop off", () => this.setOn(false), 34);
     return div().id("loop").relative().size_full().overflow_hidden().bg(t.chrome).flex().items_center().justify_center()
       .cursor_pointer()
