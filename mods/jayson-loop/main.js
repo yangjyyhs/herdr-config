@@ -2,7 +2,9 @@
 // a new one every N seconds, each looping meanwhile. Click it to skip to the next one now.
 // Hover shows ⚙: choose another folder (macOS folder picker), back to the default
 // (Aespa/ at the top of the Herdr home), and the seconds per image. A folder with no images leaves it empty.
-// Settings are shared state "loop.config" { dir: absolute path | null, every: seconds }.
+// Settings are shared state "loop.config" { dir: absolute path | null, every: seconds,
+//   mode: "seconds" | "plays", plays: N } — "plays" switches after an animation played N times
+//   (its length from durations.sh: the sum of its frame durations); still photos keep `every`.
 // Herdr shows images from its own home only, so a chosen folder is linked in as
 // backgrounds/.loop-folder (a symlink).
 //
@@ -18,7 +20,13 @@ const KEY = "loop.bag";
 const CONFIG = "loop.config";
 const DEFAULT_DIR = "Aespa";
 const LINK = "backgrounds/.loop-folder";
-const config = () => { const c = shared(CONFIG) ?? {}; return { dir: c.dir ?? null, every: Math.max(5, Math.min(120, Number(c.every) || 20)) }; };
+// mode "seconds": a new image every `every` s. mode "plays": after an animation has played
+// `plays` times (its length from durations.sh); still images keep `every` s.
+const config = () => {
+  const c = shared(CONFIG) ?? {};
+  return { dir: c.dir ?? null, every: Math.max(5, Math.min(120, Number(c.every) || 20)),
+    mode: c.mode === "plays" ? "plays" : "seconds", plays: Math.max(1, Math.min(10, Number(c.plays) || 2)) };
+};
 const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const shortPath = (p) => { const h = home(); return p && h && p.startsWith(h) ? "~" + p.slice(h.length) : p ?? ""; };
 
@@ -32,6 +40,7 @@ export default class Loop extends View {
     this.dirKey = saved?.dirKey ?? null;
     this.since = Date.now();
     this.hovered = false;
+    this.durations = {}; // file name -> ms per play (0: a still image)
     if (checking()) return;
     this.scan(cx);
     cx.timer.every(5 * 60 * 1000, (cx) => this.scan(cx));
@@ -40,7 +49,27 @@ export default class Loop extends View {
     cx.timer.every(1000, (cx) => {
       const c = config();
       if ((c.dir ?? DEFAULT_DIR) !== this.dirKey) { this.scan(cx); return; }
-      if (Date.now() - this.since >= c.every * 1000) this.next(cx);
+      if (Date.now() - this.since >= this.turnMs(c)) this.next(cx);
+    });
+  }
+
+  // How long the image on screen stays: N seconds, or N plays of its animation.
+  turnMs(c = config()) {
+    const name = (this.bag[this.pos] ?? "").split("/").pop();
+    const one = this.durations[name] ?? 0;
+    return c.mode === "plays" && one > 0 ? Math.max(1000, one * c.plays) : c.every * 1000;
+  }
+
+  // Each animation's length (sum of its frame durations), read in the background.
+  readDurations(rel, cx) {
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("/bin/sh", [`${appHome()}/mods/jayson-loop/durations.sh`, `${appHome()}/${rel}`], { timeout: 120000 });
+        const d = {};
+        for (const line of r.stdout.split("\n")) { const [f, ms] = line.split("\t"); if (f) d[f] = Number(ms) || 0; }
+        this.durations = d;
+        cx.notify();
+      } catch {}
     });
   }
 
@@ -76,6 +105,7 @@ export default class Loop extends View {
         }
         const r = await exec("sh", ["-c", 'cd "$1" 2>/dev/null && ls -1 | grep -iE "\\.(webp|gif|jpe?g|png)$"', "ls", `${appHome()}/${rel}`]);
         this.files = r.stdout.split("\n").filter(Boolean).map((f) => `${rel}/${f}`);
+        this.readDurations(rel, cx);
         if (key !== this.dirKey) { this.dirKey = key; this.bag = this.newRound(null); this.pos = 0; this.since = Date.now(); }
         else {
           const have = new Set(this.files);
@@ -117,7 +147,22 @@ export default class Loop extends View {
           })))
           .when(Boolean(c.dir), (el) => el.child(btn("ls-default", "Use aespa (default)", () => set({ dir: null }))))))
       .child(v_flex().gap(6)
-        .child(div().text_size(11.5).text_color(t.dim).child("Seconds per image"))
+        .child(div().text_size(11.5).text_color(t.dim).child("Next one after"))
+        .child(h_flex().gap(4).p(3).rounded(8).bg(t.surface).border_1().border_color(t.border)
+          .children([["seconds", "N seconds"], ["plays", "N plays"]].map(([m, label]) => div().id(`ls-mode-${m}`)
+            .flex_1().h(26).flex().items_center().justify_center().rounded(6).text_size(12.5).cursor_pointer()
+            .bg(c.mode === m ? t.raised : "#00000000").text_color(c.mode === m ? t.foreground : t.muted)
+            .when(c.mode === m, (el) => el.font_semibold().shadow_xs())
+            .hover((s) => s.text_color(t.foreground))
+            .on_click(() => set({ mode: m })).child(label)))))
+      .when(c.mode === "plays", (el) => el.child(v_flex().gap(6)
+        .child(div().text_size(11.5).text_color(t.dim).child("Plays per animation"))
+        .child(h_flex().gap(8).items_center()
+          .child(btn("lp-minus", "−", () => set({ plays: Math.max(1, c.plays - 1) })))
+          .child(div().w(70).text_center().text_size(15).font_semibold().child(`${c.plays}×`))
+          .child(btn("lp-plus", "+", () => set({ plays: Math.min(10, c.plays + 1) }))))))
+      .child(v_flex().gap(6)
+        .child(div().text_size(11.5).text_color(t.dim).child(c.mode === "plays" ? "Seconds for still photos" : "Seconds per image"))
         .child(h_flex().gap(8).items_center()
           .child(btn("ls-minus", "−", () => set({ every: Math.max(5, c.every - 5) })))
           .child(div().w(70).text_center().text_size(15).font_semibold().child(`${c.every} s`))
@@ -133,12 +178,12 @@ export default class Loop extends View {
       .bg("#000000aa").text_color("#ffffff").text_size(13).cursor_pointer().hover((s) => s.bg("#000000dd"))
       .tooltip("Folder and seconds")
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "jayson-loop", kind: "dialog", width: 420, height: 270, props: { settings: true } }); })
+      .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "jayson-loop", kind: "dialog", width: 420, height: config().mode === "plays" ? 400 : 330, props: { settings: true } }); })
       .child("⚙");
     return div().id("loop").relative().size_full().overflow_hidden().bg(t.chrome).flex().items_center().justify_center()
       .cursor_pointer()
       .on_hover((h, cx) => { this.hovered = h; cx.notify(); })
-      .tooltip(this.files.length > 1 ? `Click for the next one (${this.pos + 1} / ${this.bag.length}) · every ${c.every} s` : "")
+      .tooltip(this.files.length > 1 ? `Click for the next one (${this.pos + 1} / ${this.bag.length}) · ${c.mode === "plays" ? `${c.plays} plays each` : `every ${c.every} s`}` : "")
       .on_click((_e, cx) => this.next(cx))
       .when(Boolean(src), (el) => el.child(image(src).size_full()))
       .when(!src, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(this.dirKey ? "No images in this folder" : "")))
