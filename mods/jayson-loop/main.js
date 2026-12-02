@@ -14,18 +14,26 @@
 // join the rest of the current round, removed ones drop out.
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, theme, exec, appHome, home, checking, shared, setShared, openOverlay, closeOverlay, pickFolder } from "herdr";
+import { props, theme, exec, appHome, home, checking, shared, setShared, openOverlay, closeOverlay, pickFolder, run, layout } from "herdr";
 
 const KEY = "loop.bag";
 const CONFIG = "loop.config";
 const DEFAULT_DIR = "Aespa";
 const LINK = "backgrounds/.loop-folder";
+const BLOCK = "aespa-loop"; // the layout block this sits in (resized when turned off / on)
+const BAR = 30;
+function findNode(node, id) {
+  if (node?.id === id) return node;
+  for (const c of node?.children ?? []) { const f = findNode(c, id); if (f) return f; }
+  return null;
+}
 // mode "seconds": a new image every `every` s. mode "plays": after an animation has played
 // `plays` times (its length from durations.sh); still images keep `every` s.
 const config = () => {
   const c = shared(CONFIG) ?? {};
   return { dir: c.dir ?? null, every: Math.max(5, Math.min(120, Number(c.every) || 20)),
-    mode: c.mode === "plays" ? "plays" : "seconds", plays: Math.max(1, Math.min(10, Number(c.plays) || 2)) };
+    mode: c.mode === "plays" ? "plays" : "seconds", plays: Math.max(1, Math.min(10, Number(c.plays) || 2)),
+    off: Boolean(c.off), height: Math.max(120, Number(c.height) || 360) };
 };
 const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const shortPath = (p) => { const h = home(); return p && h && p.startsWith(h) ? "~" + p.slice(h.length) : p ?? ""; };
@@ -49,7 +57,7 @@ export default class Loop extends View {
     cx.timer.every(1000, (cx) => {
       const c = config();
       if ((c.dir ?? DEFAULT_DIR) !== this.dirKey) { this.scan(cx); return; }
-      if (Date.now() - this.since >= this.turnMs(c)) this.next(cx);
+      if (!c.off && Date.now() - this.since >= this.turnMs(c)) this.next(cx);
     });
   }
 
@@ -169,17 +177,39 @@ export default class Loop extends View {
           .child(btn("ls-plus", "+", () => set({ every: Math.min(120, c.every + 5) })))));
   }
 
+  // On / off: off folds the block to a thin bar (BAR px) with a button to turn it back on;
+  // on brings back the height it had (config.height). Kept in "loop.config".off.
+  setOn(on) {
+    const c = config();
+    const node = findNode(layout(), BLOCK);
+    if (!on && node?.size?.px > BAR) setShared(CONFIG, { ...(shared(CONFIG) ?? {}), off: true, height: node.size.px });
+    else setShared(CONFIG, { ...(shared(CONFIG) ?? {}), off: !on });
+    run("layout.resize", { id: BLOCK, px: on ? c.height : BAR });
+    this.since = Date.now();
+  }
+
   render() {
     const t = theme();
     if (props()?.settings) return this.renderSettings(t);
     const src = this.bag[this.pos];
     const c = config();
-    const gear = div().id("loop-gear").absolute().top(6).right(6).size(24).rounded(6).flex().items_center().justify_center()
+    if (c.off) {
+      return h_flex().id("loop-off").size_full().px(10).gap(8).items_center().bg(t.chrome).border_t(1).border_color(t.border)
+        .child(div().flex_1().text_size(11.5).text_color(t.dim).child("Loop off"))
+        .child(div().id("loop-on").h(20).px(8).flex().items_center().rounded(5).text_size(11.5).cursor_pointer()
+          .bg(t.raised).border_1().border_color(t.input).text_color(t.muted)
+          .hover((s) => s.text_color(t.foreground).border_color(t.accent))
+          .tooltip("Turn the loop back on").on_click(() => this.setOn(true)).child("▶ aespa"));
+    }
+    const corner = (id, label, tip, action, right) => div().id(id).absolute().top(6).right(right).size(24).rounded(6).flex().items_center().justify_center()
       .bg("#000000aa").text_color("#ffffff").text_size(13).cursor_pointer().hover((s) => s.bg("#000000dd"))
-      .tooltip("Folder and seconds")
+      .tooltip(tip)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "jayson-loop", kind: "dialog", width: 420, height: config().mode === "plays" ? 400 : 330, props: { settings: true } }); })
-      .child("⚙");
+      .on_click((_e, cx) => { cx.stop_propagation(); action(); })
+      .child(label);
+    const gear = corner("loop-gear", "⚙", "Folder and timing",
+      () => openOverlay({ mod: "jayson-loop", kind: "dialog", width: 420, height: config().mode === "plays" ? 400 : 330, props: { settings: true } }), 6);
+    const power = corner("loop-power", "⏻", "Turn the loop off", () => this.setOn(false), 34);
     return div().id("loop").relative().size_full().overflow_hidden().bg(t.chrome).flex().items_center().justify_center()
       .cursor_pointer()
       .on_hover((h, cx) => { this.hovered = h; cx.notify(); })
@@ -187,6 +217,6 @@ export default class Loop extends View {
       .on_click((_e, cx) => this.next(cx))
       .when(Boolean(src), (el) => el.child(image(src).size_full()))
       .when(!src, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(this.dirKey ? "No images in this folder" : "")))
-      .when(this.hovered || !src, (el) => el.child(gear));
+      .when(this.hovered || !src, (el) => el.child(gear).child(power));
   }
 }
