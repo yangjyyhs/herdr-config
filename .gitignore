@@ -8,6 +8,7 @@
 !/backgrounds/
 !/Aespa/
 !/NBA/
+!/Window/
 !/keys.json
 !/settings.json
 !/layouts/
@@ -22,9 +23,11 @@ gpui-kit.d.ts
 jsconfig.json
 .DS_Store
 
-# Images for the sidebar loop (Aespa/): on this machine only (not ours to publish)
+# Images for the sidebar loop (Aespa/, NBA/, Window/): on this machine only (not ours to publish)
 /Aespa/*
 !/Aespa/.gitkeep
 /NBA/*
 !/NBA/.gitkeep
+/Window/*
+!/Window/.gitkeep
 /backgrounds/.loop-folder
