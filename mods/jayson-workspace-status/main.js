@@ -167,10 +167,6 @@ export default class WorkspaceStatus extends View {
     this.repos = {}; // repo top folder -> { name, space, branch, upstream, ahead, behind, changes }
     // Local status first (instant), the network fetch a moment later.
     this.scanRepos(cx);
-    // The focused Claude Code session's context use (written by ~/.claude/statusline-model.sh).
-    this.ctx = null; this.ctxTerm = null;
-    this.refreshCtx(cx);
-    cx.timer.every(3000, (cx) => this.refreshCtx(cx));
     cx.timer.every(SCAN_EVERY, (cx) => this.scanRepos(cx));
     this.refreshRepos(cx, false);
     cx.timer.after(3000, (cx) => this.refreshRepos(cx, true));
@@ -680,7 +676,6 @@ export default class WorkspaceStatus extends View {
     return h_flex().size_full().px(14).gap(4).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
       .child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer"))
       .child(this.usageBlock(t))
-      .when(this.ctx?.pct != null, (el) => el.child(this.ctxBlock(t)))
       .when(Boolean(space?.branch), el => el.child(label("branch", space.branch)))
       // No agent count; only a warning when an agent is waiting for you.
       .when(needs > 0, el => el.child(div().flex_none().text_color(t.blocked).child(`${needs} needs you`)))

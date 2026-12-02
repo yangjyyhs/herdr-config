@@ -18,6 +18,15 @@ if [ -n "$usage" ]; then
   [ -n "$line" ] && line="$line   "
   line="$line$usage"
 fi
+# Context (this conversation), right after Week: "Context ◑ 66% · 664k/1M".
+ctx=$(printf "%s" "$in" | jq -r '.context_window as $c | if ($c.used_percentage // null) == null then empty else
+  ($c.used_percentage | round) as $p
+  | (if $p >= 80 then "38;2;248;113;113" elif $p >= 50 then "38;2;234;179;8" else "38;2;74;222;128" end) as $t
+  | (if $p >= 88 then "●" elif $p >= 63 then "◕" elif $p >= 38 then "◑" elif $p >= 13 then "◔" else "○" end) as $pie
+  | (((($c.current_usage // {}) | (.input_tokens // 0) + (.cache_creation_input_tokens // 0) + (.cache_read_input_tokens // 0)) / 1000 | round | tostring) + "k") as $used
+  | (($c.context_window_size // 0) as $s | if $s >= 1000000 then "\($s / 1000000 | floor)M" else "\($s / 1000 | round)k" end) as $size
+  | "\u001b[38;5;243mContext\u001b[0m \u001b[\($t)m\($pie) \($p)%\u001b[0m\u001b[38;5;243m · \($used)/\($size)\u001b[0m" end' 2>/dev/null)
+[ -n "$ctx" ] && line="$line   $ctx"
 [ -n "$sid" ] && line="$line\033[8;38;5;234m  sid:$sid\033[0m"
 [ -n "$line" ] && printf "%b\n" "$line"
 
