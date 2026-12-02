@@ -1,38 +1,51 @@
-// Plays the animated images in backgrounds/aespa/ (aespa GIFs from GIPHY, converted with
-// ffmpeg) in its block, a new one every 20 seconds (props.every, in seconds); each loops
-// meanwhile. Click it to skip to the next one now.
+// Plays the images of one folder in its block — .webp/.gif animations and .jpg/.png photos —
+// a new one every N seconds, each looping meanwhile. Click it to skip to the next one now.
+// Hover shows ⚙: choose another folder (macOS folder picker), back to the default
+// (backgrounds/aespa), and the seconds per image. A folder with no images leaves it empty.
+// Settings are shared state "loop.config" { dir: absolute path | null, every: seconds }.
+// Herdr shows images from its own home only, so a chosen folder is linked in as
+// backgrounds/.loop-folder (a symlink).
 //
 // No repeats: a shuffled "bag" — every file plays once before any plays again. The bag and
-// where it is are kept in localStorage, so a reload or restart carries on instead of starting
-// over; a new round never opens with the one that just played; files added to the folder
-// (re-read every 5 minutes) join the rest of the current round, removed ones drop out.
-// props.src plays a single image instead; props.dir another folder (relative to the Herdr home).
-import { View, div, image } from "gpui-kit";
-import { props, theme, exec, appHome, checking } from "herdr";
+// where it is are kept in localStorage, so a reload or restart carries on; a new round never
+// opens with the one that just played; files added to the folder (re-read every 5 minutes)
+// join the rest of the current round, removed ones drop out.
+import { View, div, image, svg } from "gpui-kit";
+import { v_flex, h_flex } from "gpui-base";
+import { props, theme, exec, appHome, home, checking, shared, setShared, openOverlay, closeOverlay, pickFolder } from "herdr";
 
 const KEY = "loop.bag";
+const CONFIG = "loop.config";
+const DEFAULT_DIR = "backgrounds/aespa";
+const LINK = "backgrounds/.loop-folder";
+const config = () => { const c = shared(CONFIG) ?? {}; return { dir: c.dir ?? null, every: Math.max(5, Math.min(120, Number(c.every) || 20)) }; };
 const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const shortPath = (p) => { const h = home(); return p && h && p.startsWith(h) ? "~" + p.slice(h.length) : p ?? ""; };
 
 export default class Loop extends View {
   init(_props, cx) {
+    if (props()?.settings) return;
     this.files = [];
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "null");
     this.bag = saved?.bag ?? []; // this round's order
     this.pos = saved?.pos ?? 0;  // index of the one on screen
+    this.dirKey = saved?.dirKey ?? null;
     this.since = Date.now();
+    this.hovered = false;
     if (checking()) return;
     this.scan(cx);
     cx.timer.every(5 * 60 * 1000, (cx) => this.scan(cx));
-    // A 1 s tick that advances once `every` seconds have passed since the last change,
-    // so a click (which resets the clock) gets a full turn too.
+    // 1 s tick: advance once `every` seconds have passed since the last change (a click
+    // resets the clock), and pick up a new folder chosen in the settings.
     cx.timer.every(1000, (cx) => {
-      if (Date.now() - this.since >= (props()?.every ?? 20) * 1000) this.next(cx);
+      const c = config();
+      if ((c.dir ?? DEFAULT_DIR) !== this.dirKey) { this.scan(cx); return; }
+      if (Date.now() - this.since >= c.every * 1000) this.next(cx);
     });
   }
 
-  save() { localStorage.setItem(KEY, JSON.stringify({ bag: this.bag, pos: this.pos })); }
+  save() { localStorage.setItem(KEY, JSON.stringify({ bag: this.bag, pos: this.pos, dirKey: this.dirKey })); }
 
-  // A fresh round: every file, shuffled, not starting with the one just played.
   newRound(last) {
     const order = shuffle([...this.files]);
     if (order.length > 1 && order[0] === last) order.push(order.shift());
@@ -49,37 +62,86 @@ export default class Loop extends View {
     cx.notify();
   }
 
-  // Keep the round in step with the folder: drop files that are gone, add new ones at
-  // random places among those not yet played this round.
+  // Read the folder; keep the round in step with it (a different folder starts a new round).
   scan(cx) {
-    const p = props() ?? {};
-    if (p.src) { this.files = [p.src]; this.bag = [p.src]; this.pos = 0; cx.notify(); return; }
-    const dir = p.dir ?? "backgrounds/aespa";
+    const c = config();
+    const key = c.dir ?? DEFAULT_DIR;
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("sh", ["-c", 'cd "$1" 2>/dev/null && ls -1 | grep -iE "\\.(webp|gif)$"', "ls", `${appHome()}/${dir}`]);
-        this.files = r.stdout.split("\n").filter(Boolean).map((f) => `${dir}/${f}`);
-        const have = new Set(this.files);
-        const current = this.bag[this.pos];
-        const played = this.bag.slice(0, this.pos).filter((f) => have.has(f));
-        let ahead = this.bag.slice(this.pos + 1).filter((f) => have.has(f));
-        const inBag = new Set([...played, ...ahead, current]);
-        for (const f of this.files) if (!inBag.has(f)) ahead.splice(Math.floor(Math.random() * (ahead.length + 1)), 0, f);
-        if (have.has(current)) { this.bag = [...played, current, ...ahead]; this.pos = played.length; }
-        else if (ahead.length) { this.bag = [...played, ...ahead]; this.pos = played.length; this.since = Date.now(); }
-        else { this.bag = this.newRound(current); this.pos = 0; this.since = Date.now(); }
+        let rel = DEFAULT_DIR;
+        if (c.dir) {
+          // Link the chosen folder into Herdr's home so image() can show it.
+          await exec("ln", ["-sfn", c.dir, `${appHome()}/${LINK}`]);
+          rel = LINK;
+        }
+        const r = await exec("sh", ["-c", 'cd "$1" 2>/dev/null && ls -1 | grep -iE "\\.(webp|gif|jpe?g|png)$"', "ls", `${appHome()}/${rel}`]);
+        this.files = r.stdout.split("\n").filter(Boolean).map((f) => `${rel}/${f}`);
+        if (key !== this.dirKey) { this.dirKey = key; this.bag = this.newRound(null); this.pos = 0; this.since = Date.now(); }
+        else {
+          const have = new Set(this.files);
+          const current = this.bag[this.pos];
+          const played = this.bag.slice(0, this.pos).filter((f) => have.has(f));
+          const ahead = this.bag.slice(this.pos + 1).filter((f) => have.has(f));
+          const inBag = new Set([...played, ...ahead, current]);
+          for (const f of this.files) if (!inBag.has(f)) ahead.splice(Math.floor(Math.random() * (ahead.length + 1)), 0, f);
+          if (have.has(current)) { this.bag = [...played, current, ...ahead]; this.pos = played.length; }
+          else if (ahead.length) { this.bag = [...played, ...ahead]; this.pos = played.length; this.since = Date.now(); }
+          else { this.bag = this.newRound(current); this.pos = 0; this.since = Date.now(); }
+        }
         this.save();
         cx.notify();
       } catch {}
     });
   }
 
+  // ── The settings dialog (this mod opened with props { settings: true }) ──
+  renderSettings(t) {
+    const c = config();
+    const set = (patch) => setShared(CONFIG, { ...c, ...patch });
+    const btn = (id, label, action, primary) => div().id(id).px(12).h(28).flex().items_center().rounded(6).text_size(12.5)
+      .bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground).border_1().border_color(primary ? t.solid : t.input)
+      .cursor_pointer().hover((s) => s.opacity(0.88)).on_click(action).child(label);
+    return v_flex().w_full().p(18).gap(14).bg(t.popover).text_color(t.foreground).text_size(13)
+      .child(h_flex().items_center().justify_between()
+        .child(div().text_size(15).font_semibold().child("Loop settings"))
+        .child(btn("ls-done", "Done", () => closeOverlay(props().overlay), true)))
+      .child(v_flex().gap(6)
+        .child(div().text_size(11.5).text_color(t.dim).child("Folder"))
+        .child(div().px(10).py(7).rounded(6).bg(t.surface).border_1().border_color(t.border).truncate()
+          .child(c.dir ? shortPath(c.dir) : `aespa (default) · ${DEFAULT_DIR}`))
+        .child(h_flex().gap(8)
+          .child(btn("ls-pick", "📁 Choose folder…", (_e, cx) => cx.spawn(async (cx) => {
+            const dir = await pickFolder({ prompt: "Choose" }).catch(() => null);
+            if (dir) set({ dir });
+            cx.notify();
+          })))
+          .when(Boolean(c.dir), (el) => el.child(btn("ls-default", "Use aespa (default)", () => set({ dir: null }))))))
+      .child(v_flex().gap(6)
+        .child(div().text_size(11.5).text_color(t.dim).child("Seconds per image"))
+        .child(h_flex().gap(8).items_center()
+          .child(btn("ls-minus", "−", () => set({ every: Math.max(5, c.every - 5) })))
+          .child(div().w(70).text_center().text_size(15).font_semibold().child(`${c.every} s`))
+          .child(btn("ls-plus", "+", () => set({ every: Math.min(120, c.every + 5) })))));
+  }
+
   render() {
+    const t = theme();
+    if (props()?.settings) return this.renderSettings(t);
     const src = this.bag[this.pos];
-    return div().id("loop").size_full().overflow_hidden().bg(theme().chrome).flex().items_center().justify_center()
+    const c = config();
+    const gear = div().id("loop-gear").absolute().top(6).right(6).size(24).rounded(6).flex().items_center().justify_center()
+      .bg("#000000aa").text_color("#ffffff").text_size(13).cursor_pointer().hover((s) => s.bg("#000000dd"))
+      .tooltip("Folder and seconds")
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "jayson-loop", kind: "dialog", width: 420, height: 270, props: { settings: true } }); })
+      .child("⚙");
+    return div().id("loop").relative().size_full().overflow_hidden().bg(t.chrome).flex().items_center().justify_center()
       .cursor_pointer()
-      .tooltip(this.files.length > 1 ? `Click for the next one (${this.pos + 1} / ${this.bag.length})` : "")
+      .on_hover((h, cx) => { this.hovered = h; cx.notify(); })
+      .tooltip(this.files.length > 1 ? `Click for the next one (${this.pos + 1} / ${this.bag.length}) · every ${c.every} s` : "")
       .on_click((_e, cx) => this.next(cx))
-      .when(Boolean(src), (el) => el.child(image(src).size_full()));
+      .when(Boolean(src), (el) => el.child(image(src).size_full()))
+      .when(!src, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(this.dirKey ? "No images in this folder" : "")))
+      .when(this.hovered || !src, (el) => el.child(gear));
   }
 }

@@ -22,3 +22,4 @@ jsconfig.json
 
 # GIPHY GIFs for the sidebar loop: on this machine only (not ours to publish)
 /backgrounds/aespa/
+/backgrounds/.loop-folder
