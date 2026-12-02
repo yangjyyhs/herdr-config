@@ -3,7 +3,7 @@
 // countdown redraws once a minute.
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { spaces, panes, agents, theme, run, window, keys, exec, appHome, home, shared, setShared, openOverlay, closeOverlay, props, pickFolder } from "herdr";
+import { spaces, panes, agents, theme, run, window, keys, exec, appHome, home, shared, setShared, openOverlay, closeOverlay, props, pickFolder, hc, readTextFile } from "herdr";
 
 const POLL = 5 * 60 * 1000;
 // Repo ticker: git status every 30s, a quiet `git fetch` every 5 min (so "to pull"
@@ -167,6 +167,10 @@ export default class WorkspaceStatus extends View {
     this.repos = {}; // repo top folder -> { name, space, branch, upstream, ahead, behind, changes }
     // Local status first (instant), the network fetch a moment later.
     this.scanRepos(cx);
+    // The focused Claude Code session's context use (written by ~/.claude/statusline-model.sh).
+    this.ctx = null; this.ctxTerm = null;
+    this.refreshCtx(cx);
+    cx.timer.every(3000, (cx) => this.refreshCtx(cx));
     cx.timer.every(SCAN_EVERY, (cx) => this.scanRepos(cx));
     this.refreshRepos(cx, false);
     cx.timer.after(3000, (cx) => this.refreshRepos(cx, true));
@@ -519,6 +523,40 @@ export default class WorkspaceStatus extends View {
   }
 
   // The bar shows the 5h limit only; a click opens every limit in detail.
+  // Which Claude Code session is in front: the focused pane if it runs Claude, else the
+  // last one that did. Its status line prints a hidden "sid:<id>"; the context file is
+  // ~/.local/state/claude-context/<id>.json { pct, used, size, model }.
+  refreshCtx(cx) {
+    const ps = panes();
+    const f = ps.find((p) => p.focused);
+    if (f?.terminal && isClaude(f)) this.ctxTerm = f.terminal;
+    else if (this.ctxTerm && !ps.some((p) => p.terminal === this.ctxTerm)) this.ctxTerm = null;
+    const term = this.ctxTerm;
+    if (!term) { if (this.ctx) { this.ctx = null; cx.notify(); } return; }
+    cx.spawn(async (cx) => {
+      try {
+        const s = await hc(["read", term]);
+        const sid = /sid:([0-9a-f-]{36})/.exec(s.stdout ?? "")?.[1];
+        const text = sid ? await readTextFile(`${home()}/.local/state/claude-context/${sid}.json`) : null;
+        const c = text ? JSON.parse(text) : null;
+        if (JSON.stringify(c) !== JSON.stringify(this.ctx)) { this.ctx = c; cx.notify(); }
+      } catch {}
+    });
+  }
+
+  // "Context 66% · 664k / 1M": plain text (not a button), the percent coloured by level.
+  ctxBlock(t) {
+    const c = this.ctx;
+    if (!c || c.pct == null) return null;
+    const k = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : `${Math.round(n / 1e3)}k`);
+    const p = Math.round(c.pct);
+    return h_flex().id("claude-ctx").flex_none().h(24).px(8).gap(5).items_center().text_size(13)
+      .tooltip(`${c.model ?? "Claude"} · context ${p}% used (${(c.used ?? 0).toLocaleString()} of ${(c.size ?? 0).toLocaleString()} tokens)`)
+      .child(div().text_color(t.dim).child("Context"))
+      .child(div().font_medium().text_color(p >= 80 ? "#f87171" : p >= 50 ? "#eab308" : "#4ade80").child(`${p}%`))
+      .child(div().text_color(t.dim).child(`· ${k(c.used ?? 0)} / ${k(c.size ?? 0)}`));
+  }
+
   // The status bar's "Claude Usage" button (far left, under the Claude Code status
   // line's "◆ Opus"). Click: the details dialog (every limit, reset times, pace).
   usageBlock(t) {
@@ -639,9 +677,10 @@ export default class WorkspaceStatus extends View {
     const needs = list.filter(a => a.status === "blocked").length;
     // Not clickable: plain text, no frame.
     const label = (icon, text) => h_flex().flex_none().h(24).px(10).gap(6).items_center().text_size(13).text_color(t.dim).child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
-    return h_flex().size_full().px(14).gap(0).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
+    return h_flex().size_full().px(14).gap(4).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
       .child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer"))
       .child(this.usageBlock(t))
+      .when(this.ctx?.pct != null, (el) => el.child(this.ctxBlock(t)))
       .when(Boolean(space?.branch), el => el.child(label("branch", space.branch)))
       // No agent count; only a warning when an agent is waiting for you.
       .when(needs > 0, el => el.child(div().flex_none().text_color(t.blocked).child(`${needs} needs you`)))

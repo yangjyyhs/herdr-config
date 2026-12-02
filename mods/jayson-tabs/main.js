@@ -161,7 +161,14 @@ export default class Tabs extends View {
     const terms = mine.slice(1).map((p) => p.terminal).filter(Boolean);
     if (!terms.length) return;
     for (const terminal of terms) run("terminal.park", { terminal });
-    this.merges.push({ terms, to: null, target: null, where: "tab", phase: "parking", at: Date.now(), tries: 0, last: 0 });
+    // When they are all out, come back to the first pane (the split's left one).
+    this.merges.push({ terms, to: null, target: null, where: "tab", phase: "parking", at: Date.now(), tries: 0, last: 0, home: { tab: me.tab, pane: mine[0].pane } });
+  }
+
+  goHome(m) {
+    if (!m.home) return;
+    run("tab.select", { id: m.home.tab });
+    run("pane.focus", { pane: m.home.pane });
   }
 
   tickMerge() {
@@ -180,10 +187,10 @@ export default class Tabs extends View {
       else if (now - m.at > 4000) this.merges.shift(); // never parked: nothing moved, nothing lost
       return;
     }
-    if (m.terms.every((x) => shownTerms.has(x))) { this.merges.shift(); return; }
+    if (m.terms.every((x) => shownTerms.has(x))) { this.merges.shift(); this.goHome(m); return; }
     if (now - m.last < 700) return;
     if (m.tries < 4) place(m.where ?? "right");
-    else { place("tab"); this.merges.shift(); } // last resort: back as its own tab
+    else { place("tab"); this.merges.shift(); this.goHome(m); } // last resort: back as its own tab
   }
 
   render() {

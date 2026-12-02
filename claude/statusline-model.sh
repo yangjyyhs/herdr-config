@@ -20,3 +20,12 @@ if [ -n "$usage" ]; then
 fi
 [ -n "$sid" ] && line="$line\033[8;38;5;234m  sid:$sid\033[0m"
 [ -n "$line" ] && printf "%b\n" "$line"
+
+# For Herdr's status bar: this session's context use, one small file per session.
+if [ -n "$sid" ]; then
+  d="$HOME/.local/state/claude-context"; mkdir -p "$d"
+  printf "%s" "$in" | jq -c '{pct: .context_window.used_percentage,
+      used: ((.context_window.current_usage // {}) | (.input_tokens // 0) + (.cache_creation_input_tokens // 0) + (.cache_read_input_tokens // 0)),
+      size: .context_window.context_window_size, model: .model.display_name, at: now}' > "$d/$sid.json.tmp" 2>/dev/null \
+    && mv "$d/$sid.json.tmp" "$d/$sid.json"
+fi
