@@ -46,7 +46,7 @@ login from the macOS Keychain at run time; no credentials are stored here).
 ## Sidebar loop
 
 `mods/jayson-loop` plays animated WebPs in the `aespa-loop` block under the Agents list, a new one
-every 20 seconds (`props.every`), each looping meanwhile. It reads `backgrounds/aespa/1.webp` … `5.webp`:
+every 20 seconds (`props.every`), in a shuffled order, each looping meanwhile. It plays every .webp/.gif in `backgrounds/aespa/` (re-read every 5 minutes, so new files join by themselves):
 aespa GIFs picked from GIPHY, kept on this machine only (git-ignored). Herdr's layout background
 only shows a still frame, so moving pictures go in a block. To refill the folder:
 `ffmpeg -i giphy.mp4 -vf "scale=480:-2,fps=20" -an -c:v libwebp_anim -loop 0 -q:v 80 N.webp`
