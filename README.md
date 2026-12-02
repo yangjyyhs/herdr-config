@@ -53,3 +53,11 @@ only shows a still frame, so moving pictures go in a block. To refill the folder
 (GIPHY serves each GIF as `https://media.giphy.com/media/<id>/giphy.mp4`). `props.src` plays one file;
 `backgrounds/aespa-loop.webp` is a CC BY 3.0 clip from "5 Facts To Get To Know aespa" by Warner Music
 New Zealand (Wikimedia Commons), usable with `"props": {"src": "backgrounds/aespa-loop.webp"}`.
+
+## Stock ticker
+
+The top bar's right side scrolls stock quotes: the US indices (S&P 500, Nasdaq, Dow) and
+Taiwan's TAIEX always (points and percent), then the stocks you pick (price and percent).
+Click it to add (`2330`, `00878`, `AAPL`) or remove stocks, refresh every 1/2/5 minutes, and
+pick colours (red up like Taiwan, or green up). Quotes come from CNBC (US) and the TWSE's
+public quote service (Taiwan, listed and OTC); no API key. Mod: `mods/jayson-stocks`.
