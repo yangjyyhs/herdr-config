@@ -6,6 +6,7 @@
 !/Makefile
 !/scripts/
 !/backgrounds/
+!/Aespa/
 !/keys.json
 !/settings.json
 !/layouts/
@@ -20,7 +21,7 @@ gpui-kit.d.ts
 jsconfig.json
 .DS_Store
 
-# GIPHY GIFs for the sidebar loop: on this machine only (not ours to publish)
-/backgrounds/aespa/*
-!/backgrounds/aespa/.gitkeep
+# Images for the sidebar loop (Aespa/): on this machine only (not ours to publish)
+/Aespa/*
+!/Aespa/.gitkeep
 /backgrounds/.loop-folder

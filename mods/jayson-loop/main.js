@@ -1,7 +1,7 @@
 // Plays the images of one folder in its block — .webp/.gif animations and .jpg/.png photos —
 // a new one every N seconds, each looping meanwhile. Click it to skip to the next one now.
 // Hover shows ⚙: choose another folder (macOS folder picker), back to the default
-// (backgrounds/aespa), and the seconds per image. A folder with no images leaves it empty.
+// (Aespa/ at the top of the Herdr home), and the seconds per image. A folder with no images leaves it empty.
 // Settings are shared state "loop.config" { dir: absolute path | null, every: seconds }.
 // Herdr shows images from its own home only, so a chosen folder is linked in as
 // backgrounds/.loop-folder (a symlink).
@@ -16,7 +16,7 @@ import { props, theme, exec, appHome, home, checking, shared, setShared, openOve
 
 const KEY = "loop.bag";
 const CONFIG = "loop.config";
-const DEFAULT_DIR = "backgrounds/aespa";
+const DEFAULT_DIR = "Aespa";
 const LINK = "backgrounds/.loop-folder";
 const config = () => { const c = shared(CONFIG) ?? {}; return { dir: c.dir ?? null, every: Math.max(5, Math.min(120, Number(c.every) || 20)) }; };
 const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
