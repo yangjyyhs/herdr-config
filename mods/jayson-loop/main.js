@@ -14,12 +14,13 @@
 // join the rest of the current round, removed ones drop out.
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, theme, exec, appHome, home, checking, shared, setShared, openOverlay, closeOverlay, pickFolder, run, layout } from "herdr";
+import { props, theme, exec, appHome, home, checking, shared, setShared, openOverlay, closeOverlay, pickFolder, run, layout, agents } from "herdr";
 
 const KEY = "loop.bag";
 const CONFIG = "loop.config";
 const DEFAULT_DIR = "Aespa";
 const LINK = "backgrounds/.loop-folder";
+const STILLS = "backgrounds/.loop-still"; // the paused picture (first frame), regenerated
 const BLOCK = "aespa-loop"; // the layout block this sits in (resized when turned off / on)
 const BAR = 30;
 function findNode(node, id) {
@@ -57,7 +58,52 @@ export default class Loop extends View {
     cx.timer.every(1000, (cx) => {
       const c = config();
       if ((c.dir ?? DEFAULT_DIR) !== this.dirKey) { this.scan(cx); return; }
-      if (!c.off && Date.now() - this.since >= this.turnMs(c)) this.next(cx);
+      // Show time only while an AI agent works and tokens are left; otherwise the
+      // picture freezes (a still of it) and the clock waits.
+      const mood = this.mood();
+      if (mood !== this.lastMood) {
+        this.lastMood = mood;
+        if (mood === "dance") this.since = Date.now(); else this.freeze(cx);
+        cx.notify();
+      }
+      if (!c.off && mood === "dance" && Date.now() - this.since >= this.turnMs(c)) this.next(cx);
+    });
+  }
+
+  // "broke": a Claude plan limit (5 h or week) is used up · "idle": no AI agent is
+  // working · "dance": show time.
+  mood() {
+    const u = shared("claude.usage")?.usage;
+    const full = (w) => w && (Number(w.utilization) >= 100 || Boolean(w.locked_reason));
+    if (u && (full(u.five_hour) || full(u.seven_day))) return "broke";
+    return agents().some((a) => a.status === "working") ? "dance" : "idle";
+  }
+
+  // When the used-up limit comes back: "3:00 PM", or "Mon 3:00 PM" if not today.
+  backAt() {
+    const u = shared("claude.usage")?.usage ?? {};
+    const at = [u.five_hour, u.seven_day].filter((w) => w && Number(w.utilization) >= 100 && w.resets_at)
+      .map((w) => new Date(w.resets_at)).sort((a, b) => b - a)[0];
+    if (!at || isNaN(at)) return null;
+    const h = at.getHours(), m = String(at.getMinutes()).padStart(2, "0");
+    const time = `${h % 12 || 12}:${m} ${h < 12 ? "AM" : "PM"}`;
+    const today = new Date().toDateString() === at.toDateString();
+    return today ? time : `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][at.getDay()]} ${time}`;
+  }
+
+  // A still of the one on screen (its first frame), for the paused look. Photos are
+  // their own still. A fresh file name each time, so the view doesn't keep an old one.
+  freeze(cx) {
+    const src = this.bag[this.pos];
+    if (!src || !/\.(webp|gif)$/i.test(src)) { this.still = src ?? null; return; }
+    const dir = `${appHome()}/${STILLS}`;
+    const name = `${STILLS}/${Date.now()}.jpg`;
+    cx.spawn(async (cx) => {
+      try {
+        await exec("sh", ["-c", 'mkdir -p "$1" && rm -f "$1"/*.jpg; sips -s format jpeg "$2" --out "$3" >/dev/null', "sh", dir, `${appHome()}/${src}`, `${appHome()}/${name}`]);
+        this.still = name;
+        cx.notify();
+      } catch { this.still = null; }
     });
   }
 
@@ -202,12 +248,13 @@ export default class Loop extends View {
     const c = config();
     if (c.off) {
       return h_flex().id("loop-off").size_full().px(10).gap(8).items_center().bg(t.chrome).border_t(1).border_color(t.border)
-        .child(div().flex_1().text_size(11.5).text_color(t.dim).child("Loop off"))
+        .child(div().flex_1().truncate().text_size(11.5).text_color(t.dim).child("🙈 Nothing to see here, boss"))
         .child(div().id("loop-on").h(20).px(8).flex().items_center().rounded(5).text_size(11.5).cursor_pointer()
           .bg(t.raised).border_1().border_color(t.input).text_color(t.muted)
           .hover((s) => s.text_color(t.foreground).border_color(t.accent))
-          .tooltip("Turn the loop back on").on_click(() => this.setOn(true)).child("▶ Play"));
+          .tooltip("Coast is clear?").on_click(() => this.setOn(true)).child("👀 Peek"));
     }
+    const mood = this.mood();
     const corner = (id, label, tip, action, right) => div().id(id).absolute().top(6).right(right).size(24).rounded(6).flex().items_center().justify_center()
       .bg("#000000aa").text_color("#ffffff").text_size(13).cursor_pointer().hover((s) => s.bg("#000000dd"))
       .tooltip(tip)
@@ -216,7 +263,21 @@ export default class Loop extends View {
       .child(label);
     const gear = corner("loop-gear", "⚙", "Folder and timing",
       () => openOverlay({ mod: "jayson-loop", kind: "dialog", width: 420, height: config().mode === "plays" ? 410 : 340, props: { settings: true } }), 6);
-    const power = corner("loop-power", "⏻", "Turn the loop off", () => this.setOn(false), 34);
+    const power = corner("loop-power", "⏻", "Boss incoming? Hide it", () => this.setOn(false), 34);
+    // Not show time: the still, dimmed, with a word on top.
+    if (src && mood !== "dance") {
+      const [head, body] = mood === "broke"
+        ? ["💸 Too bad! You're broke.", `Out of tokens — the dancers went home. ${this.backAt() ? `Back at ${this.backAt()}.` : "Back soon-ish."}`]
+        : ["💤 No agents, no dance.", "Put an AI Agent to work — the show starts when they do!"];
+      return div().id("loop").relative().size_full().overflow_hidden().bg(t.chrome)
+        .on_hover((h, cx) => { this.hovered = h; cx.notify(); })
+        .when(Boolean(this.still), (el) => el.child(image(this.still).absolute().inset_0().size_full().opacity(0.35)))
+        .child(div().absolute().inset_0().bg("#000000a0"))
+        .child(v_flex().absolute().inset_0().px(16).gap(6).items_center().justify_center()
+          .child(div().text_size(14).font_semibold().text_color("#ffffff").text_center().child(head))
+          .child(div().text_size(12).text_color("#ffffffcc").text_center().child(body)))
+        .when(this.hovered, (el) => el.child(gear).child(power));
+    }
     return div().id("loop").relative().size_full().overflow_hidden().bg(t.chrome).flex().items_center().justify_center()
       .cursor_pointer()
       .on_hover((h, cx) => { this.hovered = h; cx.notify(); })

@@ -31,3 +31,4 @@ jsconfig.json
 /Window/*
 !/Window/.gitkeep
 /backgrounds/.loop-folder
+/backgrounds/.loop-still/
