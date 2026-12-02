@@ -7,6 +7,7 @@
 !/scripts/
 !/backgrounds/
 !/Aespa/
+!/NBA/
 !/keys.json
 !/settings.json
 !/layouts/
@@ -24,4 +25,6 @@ jsconfig.json
 # Images for the sidebar loop (Aespa/): on this machine only (not ours to publish)
 /Aespa/*
 !/Aespa/.gitkeep
+/NBA/*
+!/NBA/.gitkeep
 /backgrounds/.loop-folder
