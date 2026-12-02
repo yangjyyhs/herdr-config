@@ -42,3 +42,13 @@ It downloads this repo to `~/herdr-config` and runs `scripts/install.sh`, which:
 With a clone (and Xcode command-line tools for `make`): `make start` does the same, `make update` pulls and re-installs, `make check` checks the mods, `make save` copies `~/.claude` changes back into the repo. Run either again any time: it is safe to repeat.
 Needs `jq` (macOS ships it) and Claude Code logged in (the usage script reads its
 login from the macOS Keychain at run time; no credentials are stored here).
+
+## Sidebar loop
+
+`mods/jayson-loop` plays `backgrounds/aespa-loop.webp` (a 4-second animated WebP) in the
+`aespa-loop` block under the Agents list. Herdr's layout background only shows a still frame,
+so moving pictures go in a block. To use another clip, pass `props.src`, or replace the file
+(`ffmpeg -ss <start> -t <sec> -i <video> -vf "scale=720:-2,fps=20" -c:v libwebp_anim -loop 0 -q:v 82 out.webp`).
+
+Clip: from "5 Facts To Get To Know aespa" by Warner Music New Zealand,
+[CC BY 3.0](https://creativecommons.org/licenses/by/3.0), via Wikimedia Commons (cropped, 39.2–43 s).

@@ -50,6 +50,16 @@
           ]
         },
         {
+          "id": "aespa-loop",
+          "type": "block",
+          "size": {
+            "px": 360
+          },
+          "content": {
+            "mod": "jayson-loop"
+          }
+        },
+        {
           "id": "sidebar-footer",
           "type": "block",
           "content": {
