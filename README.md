@@ -45,10 +45,11 @@ login from the macOS Keychain at run time; no credentials are stored here).
 
 ## Sidebar loop
 
-`mods/jayson-loop` plays `backgrounds/aespa-loop.webp` (a 4-second animated WebP) in the
-`aespa-loop` block under the Agents list. Herdr's layout background only shows a still frame,
-so moving pictures go in a block. To use another clip, pass `props.src`, or replace the file
-(`ffmpeg -ss <start> -t <sec> -i <video> -vf "scale=720:-2,fps=20" -c:v libwebp_anim -loop 0 -q:v 82 out.webp`).
-
-Clip: from "5 Facts To Get To Know aespa" by Warner Music New Zealand,
-[CC BY 3.0](https://creativecommons.org/licenses/by/3.0), via Wikimedia Commons (cropped, 39.2–43 s).
+`mods/jayson-loop` plays animated WebPs in the `aespa-loop` block under the Agents list, a new one
+every 10 seconds (`props.every`), each looping meanwhile. It reads `backgrounds/aespa/1.webp` … `5.webp`:
+aespa GIFs picked from GIPHY, kept on this machine only (git-ignored). Herdr's layout background
+only shows a still frame, so moving pictures go in a block. To refill the folder:
+`ffmpeg -i giphy.mp4 -vf "scale=480:-2,fps=20" -an -c:v libwebp_anim -loop 0 -q:v 80 N.webp`
+(GIPHY serves each GIF as `https://media.giphy.com/media/<id>/giphy.mp4`). `props.src` plays one file;
+`backgrounds/aespa-loop.webp` is a CC BY 3.0 clip from "5 Facts To Get To Know aespa" by Warner Music
+New Zealand (Wikimedia Commons), usable with `"props": {"src": "backgrounds/aespa-loop.webp"}`.

@@ -19,3 +19,6 @@
 gpui-kit.d.ts
 jsconfig.json
 .DS_Store
+
+# GIPHY GIFs for the sidebar loop: on this machine only (not ours to publish)
+/backgrounds/aespa/
