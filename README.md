@@ -37,7 +37,7 @@ curl -fsSL https://raw.githubusercontent.com/yangjyyhs/herdr-config/main/scripts
 It downloads this repo to `~/herdr-config` and runs `scripts/install.sh`, which:
 
 1. checks Herdr (opens herdr.dev if it is missing), jq, git and Claude Code;
-2. copies the config into `~/.config/herdr-app`, backing up any file it replaces (`.backup-<time>/`);
+2. copies the config into `~/.config/herdr-app`, backing up any file it replaces (`.backup-<time>/`), and builds the small "Herdr Notify" app in `~/Applications` that posts macOS notifications (allow them when macOS asks: a click opens Herdr at that agent);
 3. installs the Claude Code status line and subagent hook and merges them into `~/.claude/settings.json` (your other settings stay);
 4. opens Herdr on the `jayson` layout and runs `herdr-app check` on every mod.
 

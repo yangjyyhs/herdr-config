@@ -60,6 +60,16 @@ fi
 find "$HOME_DIR/mods" -name '*.sh' -path '*/jayson-*' -exec chmod +x {} + 2>/dev/null || true
 mkdir -p "$HOME/Jayson_WorkSpace"
 
+# The small "Herdr Notify" app that posts jayson-toast's macOS notifications (a click opens
+# Herdr at that agent). Built here, and one hello notification sent, so macOS asks to allow
+# its notifications now rather than on the first real one.
+if sh "$HOME_DIR/mods/jayson-toast/build-notify.sh" >/dev/null 2>&1; then
+  printf 'Herdr\nNotifications are set up\nClicking one opens Herdr at that agent.\n' > "$HOME_DIR/mods/jayson-toast/.notify-request"
+  : > "$HOME_DIR/mods/jayson-toast/.notify-action"
+  open -g "$HOME/Applications/Herdr Notify.app" 2>/dev/null || true
+  ok "Herdr Notify (~/Applications): if macOS asks, allow its notifications"
+else warn "Couldn't build Herdr Notify: macOS notifications from Herdr won't open Herdr when clicked."; fi
+
 # -------------------------------------------------------- 4. Claude Code side
 say "Installing the Claude Code status line and subagent hook …"
 mkdir -p "$HOME/.claude/hooks"
