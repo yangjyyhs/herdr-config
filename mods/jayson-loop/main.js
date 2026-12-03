@@ -148,9 +148,10 @@ export default class Loop extends View {
     // from that, at the bottom of the block.
     const w = this.bw ?? 0;
     return v_flex().id("buddy").relative().size_full().overflow_hidden().bg(t.chrome).cursor_pointer().justify_end()
-      .on_size_change((size, cx) => { const bw = size.width / (settings()?.zoom || 1); if (Math.abs((this.bw ?? 0) - bw) > 0.5) { this.bw = bw; cx.notify(); } })
+      .on_size_change((size, cx) => { const z = settings()?.zoom || 1, bw = size.width / z, bh = size.height / z;
+        if (Math.abs((this.bw ?? 0) - bw) > 0.5 || Math.abs((this.bh ?? 0) - bh) > 0.5) { this.bw = bw; this.bh = bh; cx.notify(); } })
       .on_hover((h, cx) => { this.hovered = h; cx.notify(); })
-      .tooltip(list.length > 1 ? "Click for another scene" : "")
+      .when(list.length > 1, (el) => el.tooltip("Click for another scene"))
       .on_click((_e, cx) => { this.bi++; this.bSince = Date.now(); cx.notify(); })
       .when(Boolean(src) && w > 0, (el) => el.child(image(src).w(w).h(w * 52 / 72).flex_none()))
       .child(div().flex_none().w_full().pb(6).pt(2).px(8).text_color(t.muted)
@@ -323,7 +324,11 @@ export default class Loop extends View {
           .tooltip("Coast is clear?").on_click(() => this.setOn(true)).child("👀 Peek"));
     }
     const mood = this.mood();
-    const corner = (id, label, tip, action, right) => div().id(id).absolute().top(6).right(right).size(24).rounded(6).flex().items_center().justify_center()
+    // Agent buddy: the buttons sit just above the buddy's scene (the picture stands on a
+    // ~24 px caption; its drawing starts ~22/52 of the way down), not in the far corner.
+    const imgH = (this.bw ?? 0) * 52 / 72;
+    const cornerTop = c.source === "agent" && this.bh ? Math.max(6, this.bh - 24 - imgH + imgH * 22 / 52 - 30) : 6;
+    const corner = (id, label, tip, action, right) => div().id(id).absolute().top(cornerTop).right(right).size(24).rounded(6).flex().items_center().justify_center()
       .bg("#000000aa").text_color("#ffffff").text_size(13).cursor_pointer().hover((s) => s.bg("#000000dd"))
       .tooltip(tip)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
