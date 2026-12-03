@@ -13,7 +13,13 @@ function location() {
   const f = focused();
   const pane = f?.pane ? panes().find((p) => p.pane === f.pane) : null;
   const space = spaces().find((s) => s.active);
-  return pane?.cwd || f?.cwd || space?.folder || null;
+  // A mod pane (the editor, a viewer, a diff) has no folder: use a terminal's in the same
+  // tab, then in the same space. The space's own folder is only where it was made (stale).
+  const all = panes(), tabs = new Set((space?.tabs ?? []).map((t) => t.id));
+  const near = pane?.cwd ? null
+    : all.find((p) => p.tab === (pane?.tab ?? f?.tab) && p.terminal && p.cwd)?.cwd
+      ?? all.find((p) => tabs.has(p.tab) && p.terminal && p.cwd)?.cwd;
+  return pane?.cwd || near || f?.cwd || space?.folder || null;
 }
 
 function ago(sec) {

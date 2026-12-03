@@ -28,8 +28,13 @@ function location() {
   const space = spaces().find((s) => s.active), f = focused();
   const pane = f?.pane ? panes().find((p) => p.pane === f.pane) : null;
   const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
-  // A mod pane (this mod's own diff pane, the editor) has no folder: keep the last one.
-  return { cwd: pane?.cwd || f?.cwd || space?.folder || null, on };
+  // A mod pane (the editor, a viewer, a diff) has no folder: use a terminal's in the same
+  // tab, then in the same space. The space's own folder is only where it was made (stale).
+  const all = panes(), tabs = new Set((space?.tabs ?? []).map((t) => t.id));
+  const near = pane?.cwd ? null
+    : all.find((p) => p.tab === (pane?.tab ?? f?.tab) && p.terminal && p.cwd)?.cwd
+      ?? all.find((p) => tabs.has(p.tab) && p.terminal && p.cwd)?.cwd;
+  return { cwd: pane?.cwd || near || f?.cwd || space?.folder || null, on };
 }
 
 // `git` on the PATH exec uses; if it can't start there, the user's own build.

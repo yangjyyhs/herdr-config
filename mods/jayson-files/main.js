@@ -7,7 +7,14 @@ function location() {
   const space = spaces().find(s => s.active), f = focused();
   const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
   const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
-  return { cwd: pane?.cwd || f?.cwd || space?.folder, on, space: space?.id };
+  // A mod pane (the editor, a viewer) has no folder: use a terminal's in the same tab, then
+  // in the same space. The space's own folder is only where it was made, and goes stale.
+  const all = panes();
+  const tabs = new Set((space?.tabs ?? []).map(t => t.id));
+  const near = pane?.cwd ? null
+    : all.find(p => p.tab === (pane?.tab ?? f?.tab) && p.terminal && p.cwd)?.cwd
+      ?? all.find(p => tabs.has(p.tab) && p.terminal && p.cwd)?.cwd;
+  return { cwd: pane?.cwd || near || f?.cwd || space?.folder, on, space: space?.id };
 }
 const key = () => JSON.stringify(location());
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
