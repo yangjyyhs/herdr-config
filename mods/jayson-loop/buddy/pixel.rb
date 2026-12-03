@@ -136,40 +136,40 @@ def typing(f) # 20 frames
   ls
 end
 
-def sleep(f) # 24 frames: a small buddy curled up on a cushion, in soft, quiet colours
+def sleep(f) # 24 frames: the same square orange buddy, asleep on a little cushion, tucked in
   ls = []; b = (f / 6) % 2
   cush = Layer.new
-  cush.rrect(26, 66, 56, 12, :k2, 5); cush.shade(:k1, :k3)
-  cush.rrect(31, 66, 46, 4, :k3, 1) # the dip it sleeps in
+  cush.rrect(24, 66, 60, 12, :k2, 5); cush.shade(:k1, :k3)
+  cush.rrect(29, 66, 50, 4, :k3, 1) # the dip it sleeps in
   ls << cush.outline
 
-  body = Layer.new; y = 53 - b
-  body.rrect(38, y, 26, 15 + b, :s2, 6); body.shade(:s1, :s3)
-  body.px(42, y + 2, :s1); body.px(43, y + 2, :s1)
-  [41, 48].each { |x| body.px(x, y + 7, :out); body.px(x + 1, y + 8, :out); body.px(x + 2, y + 8, :out); body.px(x + 3, y + 7, :out) }
-  body.rect(40, y + 10, 2, 1, :blush); body.rect(49, y + 10, 2, 1, :blush)
-  body.px(46, y + 10, :out)
+  body = Layer.new; y = 45 - b
+  body.rrect(41, y, 26, 24 + b, :o2, 5); body.shade(:o1, :o3)
+  body.px(45, y + 3, :wh); body.px(46, y + 3, :o1); body.px(45, y + 4, :o1)
+  [47, 57].each { |x| body.px(x, y + 9, :out); body.px(x + 1, y + 10, :out); body.px(x + 2, y + 10, :out); body.px(x + 3, y + 9, :out) }
+  body.rect(45, y + 12, 2, 1, :pink); body.rect(60, y + 12, 2, 1, :pink)
+  body.px(53, y + 12, :out)
   ls << body.outline
 
-  # Tucked in up to its shoulders: a soft blanket with a folded-over top edge.
-  bl = Layer.new; tb = y + 9
-  bl.rrect(51, tb, 18, 70 - tb, :r2, 4); bl.shade(:r1, :r3)
-  bl.g.keys.each { |(x, yy)| bl.g[[x, yy]] = :r1 if bl.g[[x, yy]] == :r2 && (x - 51) % 4 == 2 }
-  bl.rect(52, tb, 16, 2, :r1); bl.rect(52, tb + 2, 16, 1, :r3)
+  # Tucked in up to its chest: a soft blanket with a folded-over top edge.
+  bl = Layer.new; tb = 60
+  bl.rrect(36, tb, 36, 70 - tb, :r2, 3); bl.shade(:r1, :r3)
+  bl.g.keys.each { |(x, yy)| bl.g[[x, yy]] = :r1 if bl.g[[x, yy]] == :r2 && (x - 36) % 4 == 2 }
+  bl.rect(37, tb, 34, 2, :r1); bl.rect(37, tb + 2, 34, 1, :r3)
   ls << bl.outline
-  paw = Layer.new; paw.rrect(57, y + 7, 5, 4, :s2, 1); ls << paw.shade(:s1, :s3).outline
+  paw = Layer.new; [44, 60].each { |x| paw.rrect(x, tb - 2, 5, 4, :o2, 1) }; ls << paw.shade(:o1, :o3).outline
 
   # A snot bubble that swells and shrinks with the breath.
   r = [2, 2, 3, 3, 3, 2][(f / 4) % 6]
-  bub = Layer.new; bub.rrect(36 - r * 2, y + 9 - r, r * 2 + 1, r * 2 + 1, :bub, r)
-  bub.px(37 - r * 2, y + 10 - r, :wh) if r > 1
+  bub = Layer.new; bub.rrect(39 - r * 2, y + 11 - r, r * 2 + 1, r * 2 + 1, :bub, r)
+  bub.px(40 - r * 2, y + 12 - r, :wh)
   ls << bub.outline
 
   zl = Layer.new
   2.times do |i|
     t = (f + i * 12) % 24
     next if t >= 18
-    zee(zl, 62 + t / 3, 46 - t, t < 8 ? 4 : 5)
+    zee(zl, 68 + t / 3, 40 - t, t < 8 ? 4 : 5)
   end
   ls << zl
   ls
