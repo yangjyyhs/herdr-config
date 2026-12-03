@@ -4,7 +4,7 @@
 // the agent) and dismiss. Set as the layout root's "toast".
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, closeOverlay, run, theme, panes, hc, exec, appHome, window } from "herdr";
+import { props, closeOverlay, run, theme, panes, hc, exec, appHome, home, window, writeTextFile } from "herdr";
 
 const DOT = { error: "blocked", warning: "working", success: "done", info: "accent" };
 
@@ -39,12 +39,21 @@ export default class Toast extends View {
   }
 
   // A macOS notification too, only when Herdr isn't the front window (Herdr plays the sound).
+  // Posted by the small "Herdr Notify" app (notify.applescript, built by build-notify.sh the
+  // first time), so a click brings Herdr to the front and runs the toast's action (goes to the
+  // agent); a plain `osascript` notification would open Script Editor instead.
   osNotify(p, summary, cx) {
     if (window()?.active || window()?.platform !== "macos" || !p.title) return;
-    const body = (summary || p.body || "").slice(0, 220);
-    const esc = (s) => String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    const line = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+    const body = line(summary || p.body).slice(0, 220);
+    const dir = `${appHome()}/mods/jayson-toast`;
+    const app = `${home()}/Applications/Herdr Notify.app`;
     cx.spawn(async () => {
-      try { await exec("osascript", ["-e", `display notification "${esc(body)}" with title "Herdr" subtitle "${esc(p.title)}"`], { timeout: 5000 }); } catch {}
+      try {
+        await writeTextFile(`${dir}/.notify-action`, p.action?.name ? `${p.action.name}\n${JSON.stringify(p.action.args ?? {})}\n` : "");
+        await writeTextFile(`${dir}/.notify-request`, `Herdr\n${line(p.title)}\n${body}\n`);
+        await exec("/bin/sh", ["-c", 'test -d "$1" || /bin/sh "$2/build-notify.sh"; open -g "$1"', "notify", app, dir], { timeout: 20000 });
+      } catch {}
     });
   }
 

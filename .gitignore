@@ -28,3 +28,6 @@ jsconfig.json
 !/Gifs/*/.gitkeep
 /backgrounds/.loop-folder
 /backgrounds/.loop-still/
+
+# jayson-toast: the last macOS notification and its click action (this machine only)
+/mods/jayson-toast/.notify-*

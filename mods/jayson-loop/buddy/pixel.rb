@@ -170,9 +170,12 @@ end
 
 scene, dir = ARGV
 n = scene == "typing" ? 20 : 24
-n.times do |f|
-  g = {}
-  send(scene, f).each { |l| g.merge!(l.g) }
+frames = n.times.map { |f| send(scene, f).each_with_object({}) { |l, g| g.merge!(l.g) } }
+# Centre the scene across the panel (one shift for every frame, so nothing jumps).
+xs = frames.flat_map { |g| g.keys.map(&:first) }
+dx = (W - (xs.max - xs.min + 1)) / 2 - xs.min
+frames.each_with_index do |g0, f|
+  g = g0.each_with_object({}) { |((x, y), c), h| h[[x + dx, y]] = c }
   File.open(format("%s/%s-%03d.ppm", dir, scene, f), "w") do |io|
     io.puts "P3", "#{W} #{H}", "255"
     H.times do |yy|
