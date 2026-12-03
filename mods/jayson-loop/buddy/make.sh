@@ -1,6 +1,7 @@
 #!/bin/sh
-# Rebuilds the first, pixel-art Agent buddy (2d-pixel/work/typing.webp, 2d-pixel/idle/sleep.webp)
-# from draw.awk. Not shown any more (the panel uses 3d/ and 2d/, made with Magnific); kept as a recipe.
+# Rebuilds the first, pixel-art Agent buddy (pixel-classic/work/typing.webp, pixel-classic/idle/sleep.webp)
+# from draw.awk: the first, hand-drawn version. Not shown any more (the panel uses pixel/, 2d/
+# and 3d/, made with Magnific); kept as a recipe.
 # with a transparent background (the magenta in the frames). Needs ffmpeg.
 # Usage: make.sh [ffmpeg path]
 cd "$(dirname "$0")" || exit 1
@@ -10,6 +11,6 @@ build() { # scene frames fps out
   "$FF" -v error -y -framerate "$3" -i "$T/$1-%03d.ppm" -vf "colorkey=0xFF00FF:0.01:0,scale=432:312:flags=neighbor,format=rgba" \
     -c:v libwebp_anim -lossless 1 -loop 0 "$4"
 }
-build typing 16 8 2d-pixel/work/typing.webp
-build sleep 24 6 2d-pixel/idle/sleep.webp
-rm -rf "$T"; ls -l 2d-pixel/work 2d-pixel/idle
+build typing 16 8 pixel-classic/work/typing.webp
+build sleep 24 6 pixel-classic/idle/sleep.webp
+rm -rf "$T"; ls -l pixel-classic/work pixel-classic/idle

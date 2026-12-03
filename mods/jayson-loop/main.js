@@ -9,8 +9,8 @@
 // Herdr shows images from its own home only, so a chosen folder is linked in as
 // backgrounds/.loop-folder (a symlink).
 //
-// Or "Agent buddy" (config.source "agent"): an animated buddy instead of the folder, in 3D (clay)
-// or 2D (flat illustration), config.style "3d" | "2d" — buddy/<style>/work/* while an AI agent
+// Or "Agent buddy" (config.source "agent"): an animated buddy instead of the folder, in 3D (clay),
+// 2D (flat illustration) or pixel art, config.style "3d" | "2d" | "pixel" — buddy/<style>/work/* while an AI agent
 // works (typing), buddy/<style>/idle/* otherwise (sleeping), a new scene every `every` s. Any
 // .webp/.gif dropped in those folders joins in.
 //
@@ -41,7 +41,7 @@ const config = () => {
   const c = shared(CONFIG) ?? {};
   return { dir: c.dir ?? null, every: Math.max(5, Math.min(120, Number(c.every) || 20)),
     mode: c.mode === "plays" ? "plays" : "seconds", plays: Math.max(1, Math.min(10, Number(c.plays) || 2)),
-    off: Boolean(c.off), source: c.source === "agent" ? "agent" : "gifs", style: c.style === "2d" ? "2d" : "3d", height: Math.max(120, Number(c.height) || 360) };
+    off: Boolean(c.off), source: c.source === "agent" ? "agent" : "gifs", style: ["2d", "pixel"].includes(c.style) ? c.style : "3d", height: Math.max(120, Number(c.height) || 360) };
 };
 const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const shortPath = (p) => { const h = home(); return p && h && p.startsWith(h) ? "~" + p.slice(h.length) : p ?? ""; };
@@ -57,7 +57,7 @@ export default class Loop extends View {
     this.since = Date.now();
     this.hovered = false;
     this.durations = {}; // image path -> ms per play (0: a still image)
-    this.buddy = { "3d": { work: [], idle: [] }, "2d": { work: [], idle: [] } }; // the Agent buddy's scenes
+    this.buddy = { "3d": { work: [], idle: [] }, "2d": { work: [], idle: [] }, pixel: { work: [], idle: [] } }; // the Agent buddy's scenes
     this.bi = 0; this.bSince = Date.now();
     if (checking()) return;
     this.scan(cx); this.scanBuddy(cx);
@@ -127,7 +127,7 @@ export default class Loop extends View {
   // The buddy's scenes: buddy/<style>/work and buddy/<style>/idle (animations or pictures).
   scanBuddy(cx) {
     cx.spawn(async (cx) => {
-      for (const style of ["3d", "2d"]) for (const kind of ["work", "idle"]) {
+      for (const style of ["3d", "2d", "pixel"]) for (const kind of ["work", "idle"]) {
         try {
           const r = await exec("sh", ["-c", 'cd "$1" 2>/dev/null && ls -1 | grep -iE "\\.(webp|gif|jpe?g|png)$"', "ls", `${appHome()}/${BUDDY}/${style}/${kind}`]);
           this.buddy[style][kind] = r.stdout.split("\n").filter(Boolean).map((f) => `${BUDDY}/${style}/${kind}/${f}`);
@@ -256,7 +256,7 @@ export default class Loop extends View {
         .child(v_flex().gap(6)
           .child(div().text_size(11.5).text_color(t.dim).child("Style"))
           .child(h_flex().gap(4).p(3).rounded(8).bg(t.surface).border_1().border_color(t.border)
-            .children([["2d", "2D · flat"], ["3d", "3D · clay"]].map(([s, label]) => div().id(`ls-style-${s}`)
+            .children([["pixel", "Pixel"], ["2d", "2D · flat"], ["3d", "3D · clay"]].map(([s, label]) => div().id(`ls-style-${s}`)
               .flex_1().h(26).flex().items_center().justify_center().rounded(6).text_size(12.5).cursor_pointer()
               .bg(c.style === s ? t.raised : "#00000000").text_color(c.style === s ? t.foreground : t.muted)
               .when(c.style === s, (el) => el.font_semibold().shadow_xs())
