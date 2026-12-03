@@ -19,7 +19,7 @@
 //   every: s (pinned refresh), pause: s (per ticker item) }. Quotes: "stocks.quotes".
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { props, theme, exec, shared, setShared, openOverlay, closeOverlay, checking } from "herdr";
+import { props, theme, exec, shared, setShared, openOverlay, closeOverlay, checking, settings } from "herdr";
 
 const CONFIG = "stocks.config";
 const QUOTES = "stocks.quotes";
@@ -60,6 +60,9 @@ const fmt = (n, d = 2) => {
   const [i, f] = Math.abs(n).toFixed(d).split(".");
   return (n < 0 ? "-" : "") + i.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (f ? "." + f : "");
 };
+// The name shown: yours (renamed in the settings), else the index's, else the quote's.
+const nameOf = (item, q) => item?.name || INDEX_NAMES[item?.key] || q?.name || (item?.key ?? "").slice(3);
+const STEP = 31; // settings row height + gap: one row of dragging
 const tint = (t, change) => !change ? t.dim : change > 0 ? UP : DOWN;
 const arrow = (change) => change > 0 ? "▲" : change < 0 ? "▼" : "■";
 // What someone types → a key: 2330, 2330.TW, 00878 → tw:…; AAPL, .IXIC → us:…
@@ -129,6 +132,10 @@ export default class Stocks extends View {
       this.input.focus();
       cx.timer.after(400, () => this.input.focus());
       this.handle = cx.focus_handle();
+      // Renaming one row (✎): its key, in this field. Dragging one: { key, m, y0, dy }.
+      this.editing = null;
+      this.renameInput = InputState.new({ placeholder: "Name" });
+      this.drag = null;
       return;
     }
     // Per market: which ticker item shows, whether it's sliding, since when it shows.
@@ -220,7 +227,7 @@ export default class Stocks extends View {
 
   // An item: an index shows the points it moved; a stock its price and percent.
   item(t, key, q) {
-    const name = INDEX_NAMES[key] ?? q?.name ?? key.slice(3);
+    const name = nameOf(config().items.find((i) => i.key === key) ?? { key }, q);
     const row = h_flex().flex_none().gap(5).items_center().child(this.seg(name, t.foreground, true));
     if (!q) return row.child(this.seg("–", t.dim));
     const col = tint(t, q.change);
@@ -245,7 +252,7 @@ export default class Stocks extends View {
     if (props()?.config) return this.renderConfig(t);
     const c = config();
     const quotes = shared(QUOTES)?.quotes ?? {};
-    const open = () => openOverlay({ mod: "jayson-stocks", kind: "dialog", width: 480, height: 640, props: { config: true } });
+    const open = () => openOverlay({ mod: "jayson-stocks", kind: "dialog", width: 560, height: 660, props: { config: true } });
     const stop = (_e, cx) => cx.stop_propagation();
     const newest = Math.max(0, ...Object.values(quotes).map((q) => q.at ?? 0));
     const ago = newest ? Math.round((Date.now() - newest) / 1000) : null;
@@ -285,10 +292,47 @@ export default class Stocks extends View {
     cx.notify();
   }
 
+  // ✎: rename a row in place; Enter keeps it ("" goes back to its own name), Esc drops it.
+  startRename(item, cx) {
+    this.editing = item.key;
+    this.renameInput.set_value(item.name ?? "");
+    this.renameInput.focus();
+    cx.notify();
+  }
+  commitRename(cx) {
+    const key = this.editing, name = this.renameInput.value().trim();
+    save({ items: config().items.map((x) => x.key === key ? { ...x, name: name || undefined } : x) });
+    this.editing = null;
+    this.input.focus();
+    cx.notify();
+  }
+
+  // Where the dragged row would land, among its market's rows.
+  dropAt() {
+    const d = this.drag;
+    const list = config().items.filter((i) => market(i.key) === d.m);
+    const from = list.findIndex((i) => i.key === d.key);
+    return { list, from, to: Math.max(0, Math.min(list.length - 1, from + Math.round(d.dy / STEP))) };
+  }
+  // Drop: that market's rows in their new order; the other market's keep their places.
+  drop(cx) {
+    const { list, from, to } = this.dropAt();
+    this.drag = null;
+    if (from >= 0 && to !== from) {
+      const moved = [...list];
+      moved.splice(to, 0, moved.splice(from, 1)[0]);
+      const m = market(moved[0].key);
+      let n = 0;
+      save({ items: config().items.map((x) => market(x.key) === m ? moved[n++] : x) });
+    }
+    cx.notify();
+  }
+
   renderConfig(t) {
     const p = props();
     const c = config();
     const quotes = shared(QUOTES)?.quotes ?? {};
+    const zoom = settings()?.zoom || 1;
     const btn = (id, label, action, primary) => div().id(id).h(30).px(12).flex().items_center().rounded(7).text_size(12.5).cursor_pointer()
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
       .hover((s) => s.opacity(0.88)).on_click(action).child(label);
@@ -298,29 +342,57 @@ export default class Stocks extends View {
       .child(btn(`${id}-minus`, "−", () => set(Math.max(min, value - step))))
       .child(div().w(52).text_center().font_family(MONO).text_size(13).font_semibold().child(`${value} ${unit}`))
       .child(btn(`${id}-plus`, "+", () => set(Math.min(max, value + step))));
-    const row = (i) => {
+    const small = (id, label, tip, action) => div().id(id).size(22).flex_none().flex().items_center().justify_center().rounded(5)
+      .text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.raised).text_color(t.foreground))
+      .tooltip(tip).on_click(action).child(label);
+    const drag = this.drag ? this.dropAt() : null;
+    const row = (i, idx) => {
       const q = quotes[i.key];
       const index = isIndex(i.key);
-      const name = INDEX_NAMES[i.key] ?? q?.name ?? i.key.slice(3);
-      return h_flex().id(`row-${i.key}`).h(30).pl(10).pr(4).gap(8).items_center().rounded(6).hover((s) => s.bg(t.hover))
-        .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(name))
-        .child(div().w(54).font_family(MONO).text_size(10.5).text_color(t.dim).child(index ? "INDEX" : i.key.slice(3)))
-        .child(div().w(84).text_size(12).font_semibold().text_color(q ? tint(t, q.change) : t.dim)
+      const editing = this.editing === i.key;
+      // While dragging: the dragged row follows the pointer, the rows it passes make room.
+      let shift = 0, dragged = false;
+      if (drag && market(i.key) === this.drag.m) {
+        if (i.key === this.drag.key) { shift = this.drag.dy; dragged = true; }
+        else if (drag.from < drag.to && idx > drag.from && idx <= drag.to) shift = -STEP;
+        else if (drag.from > drag.to && idx >= drag.to && idx < drag.from) shift = STEP;
+      }
+      return h_flex().id(`row-${i.key}`).relative().top(shift).h(30).pl(4).pr(4).gap(6).items_center().rounded(6)
+        .when(!this.drag, (el) => el.hover((s) => s.bg(t.hover)))
+        .when(dragged, (el) => el.bg(t.selected).border_1().border_color(t.accent).shadow_md())
+        // ⋮⋮ drag handle: up and down sets the order (the ticker's and the pinned ones').
+        .child(div().id(`drag-${i.key}`).w(14).h(22).flex_none().flex().items_center().justify_center().text_size(12)
+          .text_color(t.dim).cursor_grab().hover((s) => s.text_color(t.foreground)).tooltip("Drag to reorder")
+          .on_mouse_down("left", (e, cx) => {
+            cx.stop_propagation();
+            this.drag = { key: i.key, m: market(i.key), y0: e.position.y, dy: 0 };
+            cx.notify();
+          })
+          .child("⋮⋮"))
+        .child(editing
+          ? Input.new(this.renameInput).flex_1().min_w(0).h(24).px(6).rounded(5).border_1().border_color(t.accent).bg(t.background).text_size(12.5)
+          : div().flex_1().min_w(0).truncate().text_size(12.5).when(Boolean(i.name), (el) => el.font_semibold()).child(nameOf(i, q)))
+        .child(div().w(50).font_family(MONO).text_size(10.5).text_color(t.dim).child(index ? "INDEX" : i.key.slice(3)))
+        // The price (an index's level) and how far it moved.
+        .child(div().w(74).text_right().font_family(MONO).text_size(12).text_color(t.foreground)
+          .child(q ? fmt(q.price, q.price >= 1000 ? 0 : 2) : "–"))
+        .child(div().w(72).text_right().text_size(12).font_semibold().text_color(q ? tint(t, q.change) : t.dim)
           .child(!q ? "not found?" : index ? `${arrow(q.change)}${fmt(Math.abs(q.change))}` : `${arrow(q.change)}${fmt(Math.abs(q.pct))}%`))
         // 📌 pinned: stays in place; otherwise it takes turns in the ticker.
-        .child(div().id(`pin-${i.key}`).h(22).px(7).flex().items_center().rounded(5).text_size(11).cursor_pointer()
+        .child(div().id(`pin-${i.key}`).w(68).h(22).flex_none().flex().items_center().justify_center().rounded(5).text_size(11).cursor_pointer()
           .border_1().border_color(i.pinned ? t.accent : t.input).bg(i.pinned ? t.selected : "#00000000")
           .text_color(i.pinned ? t.foreground : t.dim).hover((s) => s.text_color(t.foreground))
           .tooltip(i.pinned ? "Pinned: always shown · click to put it in the ticker" : "In the ticker · click to pin it")
           .on_click(() => setItems((items) => items.map((x) => x.key === i.key ? { ...x, pinned: !x.pinned } : x)))
           .child(i.pinned ? "📌 Pinned" : "⇅ Ticker"))
-        .child(div().id(`rm-${i.key}`).size(22).flex().items_center().justify_center().rounded(5).text_color(t.dim).cursor_pointer()
-          .hover((s) => s.bg(t.raised).text_color(t.foreground)).tooltip("Remove")
-          .on_click(() => setItems((items) => items.filter((x) => x.key !== i.key))).child("×"));
+        .child(editing
+          ? small(`ok-${i.key}`, "✓", "Save name (Enter)", (_e, cx) => this.commitRename(cx))
+          : small(`ren-${i.key}`, "✎", "Rename", (_e, cx) => this.startRename(i, cx)))
+        .child(small(`rm-${i.key}`, "×", "Remove", () => setItems((items) => items.filter((x) => x.key !== i.key))));
     };
     const section = (m) => {
       const mine = c.items.filter((i) => market(i.key) === m);
-      return v_flex().rounded(10).border_1().border_color(t.border).bg(t.surface).overflow_hidden()
+      return v_flex().rounded(10).border_1().border_color(t.border).bg(t.surface)
         .child(h_flex().h(36).px(10).gap(10).items_center().border_b(1).border_color(t.border)
           .child(this.label(t, m))
           .child(div().flex_1().text_size(13.5).font_semibold().child(MARKETS[m].title))
@@ -332,9 +404,19 @@ export default class Stocks extends View {
     };
     return v_flex().id("stocks-config").track_focus(this.handle).size_full().p(18).gap(14).bg(t.popover).text_color(t.foreground)
       .on_key_down((e, cx) => {
-        if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); }
-        if (e.key === "enter") { this.add(cx); cx.stop_propagation(); }
+        if (e.key === "escape") {
+          if (this.editing) { this.editing = null; this.input.focus(); cx.notify(); } else closeOverlay(p.overlay);
+          cx.stop_propagation();
+        }
+        if (e.key === "enter") { if (this.editing) this.commitRename(cx); else this.add(cx); cx.stop_propagation(); }
       })
+      .on_window_mouse_move((e, cx) => {
+        if (!this.drag) return;
+        if (e.pressed_button !== "left") { this.drag = null; cx.notify(); return; } // released outside
+        this.drag.dy = (e.position.y - this.drag.y0) / zoom;
+        cx.notify();
+      })
+      .on_window_mouse_up("left", (_e, cx) => { if (this.drag) this.drop(cx); })
       .child(h_flex().items_center().justify_between()
         .child(div().text_size(15).font_semibold().child("Stocks"))
         .child(btn("st-done", "Done", () => closeOverlay(p.overlay), true)))
@@ -343,6 +425,7 @@ export default class Stocks extends View {
         .child(h_flex().gap(8)
           .child(Input.new(this.input).flex_1().h(32).px(10).rounded(8).border_1().border_color(this.bad ? DOWN : t.accent).bg(t.background).text_size(12.8))
           .child(btn("st-add", "Add", (_e, cx) => this.add(cx)))))
+      .child(caption("⋮⋮ drag to reorder · ✎ rename · 📌 / ⇅ pin or put in the ticker"))
       .child(v_flex().id("st-list").flex_1().min_h(0).gap(10).overflow_y_scroll().child(section("us")).child(section("tw")))
       .child(h_flex().gap(16).items_end()
         .child(v_flex().gap(6).child(caption("Ticker: seconds on each")).child(stepper("st-pause", c.pause, "s", 2, 30, 1, (v) => save({ pause: v }))))
