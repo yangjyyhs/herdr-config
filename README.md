@@ -60,7 +60,7 @@ New Zealand (Wikimedia Commons), usable with `"props": {"src": "backgrounds/aesp
 Or pick **🤖 Agent buddy** at the top of ⚙: a little buddy that types at its computer while an AI Agent works and sleeps when none do, on a transparent background so it sits in the sidebar's own colour; a caption says how many agents are at work (or when the token limit comes back). Three styles: **Pixel**, **2D** (flat illustration) and **3D** (clay). Pixel is a hand-drawn 2D pixel-game sprite set (`buddy/pixel/`): outlined sprites in a small palette, drawn frame by frame by `buddy/pixel.rb` (typing at a small retro computer with a coffee, code filling the screen; the same square orange buddy asleep on a little cushion, tucked under a soft blanket) and built by `buddy/make.sh`, which also keeps the first, simpler pixel version in `buddy/pixel-classic/`. 2D and 3D are a picture and a 5 s loop each, made with Magnific (Seedance 2.5, the same first and last frame) on a green screen and keyed out with ffmpeg into transparent WebPs in `buddy/2d/` and `buddy/3d/`. Every style has `work/` and `idle/`; drop more `.webp`/`.gif` there to add scenes.
 
 
-![Agent buddy: working, then on a break, in 3D and 2D](docs/agent-buddy.gif)
+![Agent buddy: working, then on a break, in Pixel, 2D and 3D](docs/agent-buddy.gif)
 
 ([MP4](docs/agent-buddy.mp4))
 
