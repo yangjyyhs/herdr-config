@@ -1,16 +1,22 @@
-// Stock bar for the top of the window, left to right:
-//   [US] S&P 500 · Nasdaq · Dow  [TW] 加權   (indices: fixed, never scroll; points and %)
-//   ‹ [US] AAPL NVDA … [TW] 台積電 … ›       (your stocks: a ticker; price and %)
-//   +                                          (new tab: the + menu, moved here from the tabs)
-// US is blue, Taiwan amber (each group opens with its flag badge, each stock has a bar in
-// its colour); up is green, down red. The ticker runs at the repo ticker's speed
-// (shared "ticker.config".speed, set in the status bar's ticker settings).
-// Quotes, no API key:
-//   US (and its indices)  CNBC  quote.cnbc.com/quote-html-webservice/restQuote/...
-//   Taiwan (listed, OTC)   TWSE  mis.twse.com.tw/stock/api/getStockInfo.jsp
-// Refreshed every 1, 2 or 5 minutes. Click the ticker: add/remove stocks, refresh time.
-// Settings: shared "stocks.config" { symbols: ["tw:2330", "us:AAPL"], every: minutes }.
-// The last quotes are kept in "stocks.quotes" so a restart shows them at once.
+// Stock bar for the top of the window, one group per market, then ↻ and +:
+//   [▎US  S&P 500 ▼2.94 │ ⇅ AAPL 351.57 ▲0.11% ]  [▎TW  加權 ▲614.71 │ ⇅ 台積電 2,310 ▲1.32% ]  ↻  +
+// Each group: its label (terminal style: dark frame, white mono text, a coloured line on
+// the left), its pinned items (fixed), then a one-line ticker of its other items that
+// slides up to the next one and stays N seconds on each.
+// Indices show the points they moved; stocks their price and percent. Up green, down red.
+// Any item, index or stock, can be pinned or not, and removed, in the settings (click a group).
+//
+// Refreshing (the TWSE blocks callers that ask more than ~3 times in 5 s; its own data
+// changes every 5 s):
+//   pinned items     every `every` s (≥ 5) while their market is open
+//   ticker items     when shown (and the next one, beforehand) if older than 15 s
+//   market closed    nothing more often than every 5 minutes
+//   ↻                everything now
+//   Taiwan calls at least 2 s apart; each call asks for everything due at once.
+// Quotes, no API key: CNBC (US, quote.cnbc.com restQuote) and the TWSE's quote service
+// (Taiwan, listed and OTC, mis.twse.com.tw getStockInfo.jsp).
+// Settings: shared "stocks.config" { items: [{ key: "us:.SPX" | "tw:2330", pinned }],
+//   every: s (pinned refresh), pause: s (per ticker item) }. Quotes: "stocks.quotes".
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { props, theme, exec, shared, setShared, openOverlay, closeOverlay, checking } from "herdr";
@@ -18,31 +24,35 @@ import { props, theme, exec, shared, setShared, openOverlay, closeOverlay, check
 const CONFIG = "stocks.config";
 const QUOTES = "stocks.quotes";
 const MARKETS = {
-  us: { flag: "🇺🇸", label: "US", title: "US stocks", color: "#3b82f6" },
-  tw: { flag: "🇹🇼", label: "TW", title: "Taiwan stocks", color: "#f59e0b" },
+  us: { label: "US", title: "US market", line: "#5b7fa6" },
+  tw: { label: "TW", title: "Taiwan market", line: "#4f8a8b" },
 };
-const INDICES = [
-  { key: "us:.SPX", name: "S&P 500" },
-  { key: "us:.IXIC", name: "Nasdaq" },
-  { key: "us:.DJI", name: "Dow" },
-  { key: "tw:T00", name: "加權" },
-];
+// Names for index symbols (CNBC's / the TWSE's codes).
+const INDEX_NAMES = { "us:.SPX": "S&P 500", "us:.IXIC": "Nasdaq", "us:.DJI": "Dow", "us:.SOX": "SOX", "us:.NDX": "Nasdaq 100", "tw:T00": "加權", "tw:O00": "櫃買" };
+const DEFAULT_ITEMS = [{ key: "us:.SPX", pinned: true }, { key: "tw:T00", pinned: true }, { key: "tw:2330", pinned: false }];
 const UP = "#4ade80", DOWN = "#f87171";
-const EVERY = [1, 2, 5];
-const GAP = 26;
+const ROW = 26;           // ticker line height
+const SLIDE = 350;        // ms for one slide up
+const STALE_SHOWN = 15;   // s: a ticker item older than this is refetched when it shows
+const CLOSED_EVERY = 300; // s: at most this often while the market is closed
+const TW_GAP = 2000;      // ms between Taiwan calls
+const MONO = "JetBrains Mono";
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15";
 
 function config() {
   const c = shared(CONFIG) ?? {};
+  let items = Array.isArray(c.items) ? c.items.filter((i) => i?.key) : null;
+  // From the first version (symbols, indices always on): keep the stocks, unpinned.
+  if (!items) items = [...DEFAULT_ITEMS, ...(c.symbols ?? []).filter((k) => !DEFAULT_ITEMS.some((d) => d.key === k)).map((key) => ({ key, pinned: false }))];
   return {
-    symbols: Array.isArray(c.symbols) ? c.symbols : ["tw:2330"],
-    every: EVERY.includes(Number(c.every)) ? Number(c.every) : 2,
+    items,
+    every: Math.max(5, Math.min(120, Number(c.every) || 10)),
+    pause: Math.max(2, Math.min(30, Number(c.pause) || 4)),
   };
 }
-// The repo ticker's speed (px/s), so both bars move together.
-const speedNow = () => { const s = Number(shared("ticker.config")?.speed); return s > 0 ? Math.max(10, Math.min(200, s)) : 25; };
 const save = (patch) => setShared(CONFIG, { ...config(), ...patch });
 const market = (key) => key.slice(0, 2);
+const isIndex = (key) => key in INDEX_NAMES || key.startsWith("us:.");
 const num = (s) => { const n = parseFloat(String(s ?? "").replace(/[,+%]/g, "")); return Number.isFinite(n) ? n : null; };
 // 7420.3 → "7,420.30" (no Intl here: done by hand).
 const fmt = (n, d = 2) => {
@@ -52,47 +62,61 @@ const fmt = (n, d = 2) => {
 };
 const tint = (t, change) => !change ? t.dim : change > 0 ? UP : DOWN;
 const arrow = (change) => change > 0 ? "▲" : change < 0 ? "▼" : "■";
-// What someone types → a key: 2330, 2330.TW, 00878 → tw:…; AAPL, nvda → us:…
+// What someone types → a key: 2330, 2330.TW, 00878 → tw:…; AAPL, .IXIC → us:…
 function keyOf(text) {
   const s = text.trim().toUpperCase().replace(/\.(TW|TWO)$/, "");
   if (!s) return null;
-  if (/^\d{4,6}[A-Z]?$/.test(s)) return `tw:${s}`;
+  if (/^\d{4,6}[A-Z]?$/.test(s) || s === "T00" || s === "O00") return `tw:${s}`;
   if (/^[A-Z.\-]{1,10}$/.test(s)) return `us:${s}`;
   return null;
 }
 
-// Fetch every quote: one CNBC call, one TWSE call. → { key: { name, price, change, pct } }
-async function fetchQuotes(keys) {
+// Is the market trading now? (Weekdays; holidays not known: they just look open.)
+function isOpen(m, now = new Date()) {
+  const minutesAt = (offsetH) => {
+    const d = new Date(now.getTime() + offsetH * 3600000);
+    return { day: d.getUTCDay(), min: d.getUTCHours() * 60 + d.getUTCMinutes() };
+  };
+  if (m === "tw") { const { day, min } = minutesAt(8); return day >= 1 && day <= 5 && min >= 540 && min <= 815; }
+  // New York: daylight time from the 2nd Sunday of March to the 1st Sunday of November.
+  const y = now.getUTCFullYear();
+  const sunday = (month, nth) => { const first = new Date(Date.UTC(y, month, 1)).getUTCDay(); return 1 + ((7 - first) % 7) + (nth - 1) * 7; };
+  const dstStart = Date.UTC(y, 2, sunday(2, 2), 7), dstEnd = Date.UTC(y, 10, sunday(10, 1), 6);
+  const { day, min } = minutesAt(now.getTime() >= dstStart && now.getTime() < dstEnd ? -4 : -5);
+  return day >= 1 && day <= 5 && min >= 570 && min <= 960;
+}
+
+// One call per market for the given keys. → { key: { name, price, change, pct, at } }
+async function fetchUS(codes) {
   const out = {};
-  const us = keys.filter((k) => k.startsWith("us:")).map((k) => k.slice(3));
-  const tw = keys.filter((k) => k.startsWith("tw:")).map((k) => k.slice(3));
-  const jobs = [];
-  if (us.length) jobs.push((async () => {
-    const url = "https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols="
-      + encodeURIComponent(us.join("|")) + "&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json";
-    const r = await exec("curl", ["-s", "--max-time", "12", "-A", UA, url], { timeout: 15000 });
-    let list = JSON.parse(r.stdout)?.FormattedQuoteResult?.FormattedQuote ?? [];
-    if (!Array.isArray(list)) list = [list];
-    for (const q of list) {
-      if (!q?.symbol || num(q.last) == null) continue;
-      out[`us:${q.symbol}`] = { name: q.symbol, price: num(q.last), change: num(q.change), pct: num(q.change_pct) };
-    }
-  })());
-  if (tw.length) jobs.push((async () => {
-    // A code may be listed (tse) or OTC (otc): ask for both, keep what comes back.
-    const ch = tw.flatMap((c) => c.toLowerCase() === "t00" ? ["tse_t00.tw"] : [`tse_${c.toLowerCase()}.tw`, `otc_${c.toLowerCase()}.tw`]);
-    const url = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=" + encodeURIComponent(ch.join("|")) + "&json=1&delay=0";
-    const r = await exec("curl", ["-s", "--max-time", "12", "-A", UA, url], { timeout: 15000 });
-    for (const q of JSON.parse(r.stdout)?.msgArray ?? []) {
-      const prev = num(q.y);
-      // No trade yet ("-"): the best bid, else yesterday's close.
-      const price = num(q.z) ?? num(String(q.b ?? "").split("_")[0]) ?? prev;
-      if (price == null || prev == null) continue;
-      const change = price - prev;
-      out[`tw:${String(q.c).toUpperCase()}`] = { name: q.n, price, change, pct: prev ? (change / prev) * 100 : 0 };
-    }
-  })());
-  await Promise.allSettled(jobs);
+  const url = "https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols="
+    + encodeURIComponent(codes.join("|")) + "&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json";
+  const r = await exec("curl", ["-s", "--max-time", "12", "-A", UA, url], { timeout: 15000 });
+  let list = JSON.parse(r.stdout)?.FormattedQuoteResult?.FormattedQuote ?? [];
+  if (!Array.isArray(list)) list = [list];
+  for (const q of list) {
+    if (!q?.symbol || num(q.last) == null) continue;
+    out[`us:${q.symbol}`] = { name: q.symbol, price: num(q.last), change: num(q.change), pct: num(q.change_pct), at: Date.now() };
+  }
+  return out;
+}
+async function fetchTW(codes) {
+  const out = {};
+  // A code may be listed (tse) or OTC (otc): ask for both, keep what comes back.
+  const ch = codes.flatMap((c) => {
+    const l = c.toLowerCase();
+    return l === "t00" ? ["tse_t00.tw"] : l === "o00" ? ["otc_o00.tw"] : [`tse_${l}.tw`, `otc_${l}.tw`];
+  });
+  const url = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=" + encodeURIComponent(ch.join("|")) + "&json=1&delay=0";
+  const r = await exec("curl", ["-s", "--max-time", "12", "-A", UA, url], { timeout: 15000 });
+  for (const q of JSON.parse(r.stdout)?.msgArray ?? []) {
+    const prev = num(q.y);
+    // No trade yet ("-"): the best bid, else yesterday's close.
+    const price = num(q.z) ?? num(String(q.b ?? "").split("_")[0]) ?? prev;
+    if (price == null || prev == null) continue;
+    const change = price - prev;
+    out[`tw:${String(q.c).toUpperCase()}`] = { name: q.n, price, change, pct: prev ? (change / prev) * 100 : 0, at: Date.now() };
+  }
   return out;
 }
 
@@ -100,95 +124,120 @@ export default class Stocks extends View {
   init(_props, cx) {
     if (props()?.config) {
       this.text = "";
-      this.input = InputState.new({ placeholder: "2330, 00878, AAPL, NVDA…" });
+      this.input = InputState.new({ placeholder: "2330, 00878, AAPL, .IXIC…" });
       this.input.on("change", (_e, cx) => { this.text = this.input.value(); this.bad = false; cx.notify(); });
       this.input.focus();
       cx.timer.after(400, () => this.input.focus());
       this.handle = cx.focus_handle();
       return;
     }
-    this.stripW = 0; this.viewW = 0; this.lap = 0; this.gen = 0; this.moving = false;
-    this.speed = speedNow();
-    this.fetchedFor = "";
-    this.at = shared(QUOTES)?.at ?? 0;
+    // Per market: which ticker item shows, whether it's sliding, since when it shows.
+    this.tk = { us: { pos: 0, lap: 0, moving: false, since: Date.now() }, tw: { pos: 0, lap: 0, moving: false, since: Date.now() } };
+    this.busy = { us: false, tw: false };
+    this.lastTw = 0;
+    this.force = false;
     if (checking()) return;
-    // Every 10 s: refresh when the time is up or the list changed; follow the repo
-    // ticker's speed.
-    const tick = (cx) => {
-      const c = config();
-      if (JSON.stringify(c.symbols) !== this.fetchedFor || Date.now() - this.at >= c.every * 60000) this.refresh(cx);
-      const s = speedNow();
-      if (s !== this.speed) { this.speed = s; this.restartScroll(cx); }
-    };
-    tick(cx);
-    cx.timer.every(10000, tick);
+    this.tick(cx);
+    cx.timer.every(1000, (cx) => this.tick(cx));
   }
 
-  refresh(cx) {
-    if (this.busy) return;
-    this.busy = true;
+  tickerKeys(m, c = config()) { return c.items.filter((i) => !i.pinned && market(i.key) === m).map((i) => i.key); }
+
+  // Every second: slide tickers whose time is up, and fetch what's due.
+  tick(cx) {
     const c = config();
-    this.fetchedFor = JSON.stringify(c.symbols);
+    const now = Date.now();
+    for (const m of ["us", "tw"]) {
+      const keys = this.tickerKeys(m, c);
+      const k = this.tk[m];
+      if (k.pos >= keys.length) k.pos = 0;
+      if (keys.length > 1 && !k.moving && now - k.since >= c.pause * 1000) this.slide(m, keys.length, cx);
+    }
+    this.fetchDue(cx, c);
+  }
+
+  // Slide up to the next item; once it's there, it becomes the shown one (a new lap starts
+  // at top 0 with no movement).
+  slide(m, n, cx) {
+    const k = this.tk[m];
+    k.moving = true;
+    cx.notify();
+    cx.timer.after(SLIDE + 40, (cx) => {
+      k.pos = (k.pos + 1) % Math.max(1, n);
+      k.lap++;
+      k.moving = false;
+      k.since = Date.now();
+      cx.notify();
+    });
+  }
+
+  fetchDue(cx, c = config()) {
+    const quotes = shared(QUOTES)?.quotes ?? {};
+    const now = Date.now();
+    const age = (key) => (now - (quotes[key]?.at ?? 0)) / 1000;
+    for (const m of ["us", "tw"]) {
+      if (this.busy[m] || (m === "tw" && now - this.lastTw < TW_GAP)) continue;
+      const open = isOpen(m);
+      const due = new Set();
+      for (const i of c.items) {
+        if (market(i.key) !== m) continue;
+        if (this.force || (i.pinned && age(i.key) >= (open ? c.every : CLOSED_EVERY))) due.add(i.key);
+      }
+      // The ticker's shown item and the next one.
+      const keys = this.tickerKeys(m, c);
+      const k = this.tk[m];
+      for (const key of [keys[k.pos], keys[(k.pos + 1) % Math.max(1, keys.length)]]) {
+        if (key && age(key) >= (open ? STALE_SHOWN : CLOSED_EVERY)) due.add(key);
+      }
+      if (due.size) this.fetch(m, [...due], cx);
+    }
+    this.force = false;
+  }
+
+  fetch(m, keys, cx) {
+    this.busy[m] = true;
+    if (m === "tw") this.lastTw = Date.now();
     cx.spawn(async (cx) => {
       try {
-        const got = await fetchQuotes([...INDICES.map((i) => i.key), ...c.symbols]);
-        if (Object.keys(got).length) {
-          this.at = Date.now();
-          setShared(QUOTES, { at: this.at, quotes: { ...(shared(QUOTES)?.quotes ?? {}), ...got } });
-        }
+        const got = await (m === "us" ? fetchUS : fetchTW)(keys.map((k) => k.slice(3)));
+        if (Object.keys(got).length) setShared(QUOTES, { at: Date.now(), quotes: { ...(shared(QUOTES)?.quotes ?? {}), ...got } });
       } catch {}
-      this.busy = false;
+      this.busy[m] = false;
       cx.notify();
     });
-  }
-
-  // Starts a lap: a new strip at 0, then (next frame) it slides to -stripW.
-  restartScroll(cx) {
-    const gen = ++this.gen;
-    this.lap++;
-    this.moving = false;
-    cx.notify();
-    if (!this.stripW) return;
-    const duration = Math.round((this.stripW / this.speed) * 1000);
-    cx.timer.after(50, (cx) => {
-      if (gen !== this.gen) return;
-      this.moving = true;
-      cx.notify();
-      cx.timer.after(duration + 30, (cx) => { if (gen === this.gen) this.restartScroll(cx); });
-    });
-  }
-
-  // 🇺🇸 US / 🇹🇼 TW: a solid badge in the market's colour.
-  badge(m) {
-    const M = MARKETS[m];
-    return h_flex().flex_none().h(18).px(6).gap(4).items_center().rounded(4).bg(M.color)
-      .text_size(11).font_bold().text_color("#ffffff").child(M.flag).child(M.label);
   }
 
   seg(text, color, bold) {
     return div().flex_none().text_color(color).when(Boolean(bold), (el) => el.font_semibold()).child(text);
   }
 
-  // A fixed index: name, level, points, percent.
-  index(t, entry, q) {
-    const row = h_flex().flex_none().gap(5).items_center().child(this.seg(entry.name, t.foreground, true));
-    if (!q) return row.child(this.seg("–", t.dim));
-    const col = tint(t, q.change);
-    return row.child(this.seg(fmt(q.price), t.muted))
-      .child(this.seg(`${arrow(q.change)}${fmt(Math.abs(q.change))}`, col, true))
-      .child(this.seg(`${q.pct > 0 ? "+" : ""}${fmt(q.pct)}%`, col));
+  // Terminal-style market label: dark frame, white mono text, a coloured line on the left.
+  label(t, m) {
+    return h_flex().flex_none().h(18).pr(6).gap(5).items_center().rounded(3).border_1().border_color(t.input).bg(t.background)
+      .child(div().w(2).h_full().bg(MARKETS[m].line))
+      .child(div().font_family(MONO).text_size(11).font_bold().text_color("#ffffff").child(MARKETS[m].label));
   }
 
-  // A stock in the ticker: its market's bar, name, price, percent.
-  stock(t, key, q) {
-    const name = q?.name ?? key.slice(3);
-    const row = h_flex().flex_none().gap(5).items_center().pr(GAP)
-      .child(div().flex_none().w(3).h(14).rounded(2).bg(MARKETS[market(key)].color))
-      .child(this.seg(name, t.foreground, true));
+  // An item: an index shows the points it moved; a stock its price and percent.
+  item(t, key, q) {
+    const name = INDEX_NAMES[key] ?? q?.name ?? key.slice(3);
+    const row = h_flex().flex_none().gap(5).items_center().child(this.seg(name, t.foreground, true));
     if (!q) return row.child(this.seg("–", t.dim));
     const col = tint(t, q.change);
+    if (isIndex(key)) return row.child(this.seg(`${arrow(q.change)}${fmt(Math.abs(q.change))}`, col, true));
     return row.child(this.seg(fmt(q.price, q.price >= 1000 ? 0 : 2), t.muted))
       .child(this.seg(`${arrow(q.change)}${fmt(Math.abs(q.pct))}%`, col, true));
+  }
+
+  // One line tall: the shown item, and below it the next one that slides up.
+  ticker(t, m, keys, quotes) {
+    const k = this.tk[m];
+    const cur = keys[k.pos % keys.length], next = keys[(k.pos + 1) % keys.length];
+    return div().id(`tk-${m}`).relative().w(190).h(ROW).flex_none().overflow_hidden()
+      .child(v_flex().id(`tk-${m}-${k.lap}`).absolute().left(0).right(0)
+        .top(k.moving ? -ROW : 0).transition("top", { duration: SLIDE, easing: "ease-in-out" })
+        .child(h_flex().h(ROW).items_center().child(this.item(t, cur, quotes[cur])))
+        .when(keys.length > 1, (el) => el.child(h_flex().h(ROW).items_center().child(this.item(t, next, quotes[next])))));
   }
 
   render() {
@@ -196,55 +245,41 @@ export default class Stocks extends View {
     if (props()?.config) return this.renderConfig(t);
     const c = config();
     const quotes = shared(QUOTES)?.quotes ?? {};
-    const open = () => openOverlay({ mod: "jayson-stocks", kind: "dialog", width: 460, height: 600, props: { config: true } });
+    const open = () => openOverlay({ mod: "jayson-stocks", kind: "dialog", width: 480, height: 640, props: { config: true } });
     const stop = (_e, cx) => cx.stop_propagation();
-    const pill = (el) => el.h(26).px(10).gap(10).items_center().rounded(6).bg(t.raised).border_1().border_color(t.input).shadow_xs().text_size(12.5);
-
-    // Fixed: each market's indices behind its badge.
-    const fixed = (m) => h_flex().flex_none().gap(10).items_center().child(this.badge(m))
-      .children(INDICES.filter((i) => market(i.key) === m).map((i) => this.index(t, i, quotes[i.key])));
-
-    // Ticker: your stocks, US then Taiwan, each group behind its badge.
-    const groups = ["us", "tw"].map((m) => [m, c.symbols.filter((k) => market(k) === m)]).filter(([, ks]) => ks.length);
-    const line = (k) => h_flex().flex_none().items_center()
-      .children(groups.map(([m, ks]) => h_flex().flex_none().items_center().gap(8)
-        .child(this.badge(m)).child(h_flex().flex_none().items_center().children(ks.map((key) => this.stock(t, key, quotes[key]))))))
-      .when(k === 0, (el) => el.id("stocks-line").on_size_change((size, cx) => {
-        if (Math.abs(size.width - this.stripW) > 1) { this.stripW = size.width; this.restartScroll(cx); }
-      }));
-    const W = this.stripW;
-    const copies = Math.max(2, W ? Math.ceil(this.viewW / W) + 1 : 2);
-    const strip = h_flex().id(`stocks-strip-${this.lap}`).absolute().top(0).bottom(0).items_center()
-      .left(this.moving && W ? -W : 0)
-      .transition("left", { duration: Math.max(100, Math.round((W / this.speed) * 1000)), easing: "linear" })
-      .children(Array.from({ length: copies }, (_, k) => line(k)));
-    const ago = this.at ? Math.max(0, Math.round((Date.now() - this.at) / 60000)) : null;
-    const when = ago == null ? "Loading quotes…" : `Updated ${ago ? `${ago} min ago` : "just now"}`;
-
-    return h_flex().size_full().items_center().gap(6).pr(8)
-      .child(pill(h_flex().id("stocks-fixed").flex_none().cursor_pointer()).hover((s) => s.bg(t.hover).border_color(t.accent))
-        .on_mouse_down("left", stop).tooltip(`${when} · click to choose stocks`).on_click(open)
-        .child(fixed("us")).child(div().w(1).h(14).bg(t.border)).child(fixed("tw")))
-      .child(pill(h_flex().id("stocks").flex_1().min_w(0).pr(0).cursor_pointer().overflow_hidden())
+    const newest = Math.max(0, ...Object.values(quotes).map((q) => q.at ?? 0));
+    const ago = newest ? Math.round((Date.now() - newest) / 1000) : null;
+    const when = ago == null ? "Loading quotes…" : ago < 60 ? `Updated ${ago} s ago` : `Updated ${Math.round(ago / 60)} min ago`;
+    const group = (m) => {
+      const pinned = c.items.filter((i) => i.pinned && market(i.key) === m).map((i) => i.key);
+      const keys = this.tickerKeys(m, c);
+      if (!pinned.length && !keys.length) return null;
+      return h_flex().id(`grp-${m}`).flex_none().h(28).pl(5).pr(10).gap(10).items_center().rounded(6)
+        .bg(t.raised).border_1().border_color(t.input).shadow_xs().text_size(12.5).cursor_pointer()
         .hover((s) => s.bg(t.hover).border_color(t.accent))
-        .on_mouse_down("left", stop).tooltip(`${when} · every ${c.every} min · click to choose stocks`).on_click(open)
-        .child(groups.length
-          ? div().id("stocks-view").relative().flex_1().min_w(0).h_full().overflow_hidden()
-            .on_size_change((size, cx) => { if (Math.abs(size.width - this.viewW) > 1) { this.viewW = size.width; cx.notify(); } })
-            .child(strip)
-          : div().text_color(t.dim).child("No stocks yet · click to add")))
+        .on_mouse_down("left", stop)
+        .tooltip(`${MARKETS[m].title} · ${isOpen(m) ? "open" : "closed"} · ${when} · click for settings`)
+        .on_click(open)
+        .child(this.label(t, m))
+        .children(pinned.map((key) => this.item(t, key, quotes[key])))
+        .when(pinned.length > 0 && keys.length > 0, (el) => el.child(div().w(1).h(14).bg(t.border)))
+        .when(keys.length > 0, (el) => el.child(this.ticker(t, m, keys, quotes)));
+    };
+    const iconBtn = (id, label, tip, action, size = 16) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6)
+      .text_size(size).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_mouse_down("left", stop).tooltip(tip).on_click(action).child(label);
+    return h_flex().size_full().items_center().justify_end().gap(6).pr(8)
+      .children(["us", "tw"].map(group).filter(Boolean))
+      .child(iconBtn("stocks-refresh", "↻", `Refresh now · ${when}`, (_e, cx) => { this.force = true; this.lastTw = 0; this.fetchDue(cx); }, 15))
       // The + menu (new terminal, agents, worktree…), here at the right end of the bar.
-      .child(div().id("stocks-new-tab").size(26).flex_none().flex().items_center().justify_center().rounded(6)
-        .text_size(16).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .on_mouse_down("left", stop).tooltip("New tab")
-        .on_click(() => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })).child("+"));
+      .child(iconBtn("stocks-new-tab", "+", "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })));
   }
 
   add(cx) {
     const key = keyOf(this.text);
     if (!key) { this.bad = true; cx.notify(); return; }
     const c = config();
-    if (!c.symbols.includes(key)) save({ symbols: [...c.symbols, key] });
+    if (!c.items.some((i) => i.key === key)) save({ items: [...c.items, { key, pinned: isIndex(key) }] });
     this.text = "";
     this.input.set_value("");
     cx.notify();
@@ -257,38 +292,43 @@ export default class Stocks extends View {
     const btn = (id, label, action, primary) => div().id(id).h(30).px(12).flex().items_center().rounded(7).text_size(12.5).cursor_pointer()
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
       .hover((s) => s.opacity(0.88)).on_click(action).child(label);
-    const label = (text) => div().text_size(11.5).text_color(t.dim).child(text);
-    const row = (key, name, removable) => {
-      const q = quotes[key];
-      return h_flex().id(`row-${key}`).h(30).pl(10).pr(4).gap(8).items_center().rounded(6).hover((s) => s.bg(t.hover))
-        .child(div().flex_1().min_w(0).truncate().text_size(12.5).when(!removable, (el) => el.font_semibold())
-          .child(name ?? q?.name ?? key.slice(3)))
-        .child(div().text_size(11).text_color(t.dim).child(key.slice(3) !== (name ?? q?.name) && removable && market(key) === "tw" ? key.slice(3) : ""))
-        .child(div().w(80).text_size(12).text_color(t.muted).child(q ? fmt(q.price, q.price >= 1000 ? 0 : 2) : ""))
-        .child(div().w(70).text_size(12).font_semibold().text_color(q ? tint(t, q.change) : t.dim)
-          .child(q ? `${arrow(q.change)}${fmt(Math.abs(q.pct))}%` : "not found?"))
-        .child(removable
-          ? div().id(`rm-${key}`).size(22).flex().items_center().justify_center().rounded(5).text_color(t.dim).cursor_pointer()
-            .hover((s) => s.bg(t.raised).text_color(t.foreground)).tooltip("Remove")
-            .on_click(() => save({ symbols: config().symbols.filter((k) => k !== key) })).child("×")
-          : div().size(22).flex().items_center().justify_center().text_size(10).text_color(t.dim).tooltip("Index: always shown").child("📌"));
+    const caption = (text) => div().text_size(11.5).text_color(t.dim).child(text);
+    const setItems = (fn) => save({ items: fn(config().items) });
+    const stepper = (id, value, unit, min, max, step, set) => h_flex().gap(6).items_center()
+      .child(btn(`${id}-minus`, "−", () => set(Math.max(min, value - step))))
+      .child(div().w(52).text_center().font_family(MONO).text_size(13).font_semibold().child(`${value} ${unit}`))
+      .child(btn(`${id}-plus`, "+", () => set(Math.min(max, value + step))));
+    const row = (i) => {
+      const q = quotes[i.key];
+      const index = isIndex(i.key);
+      const name = INDEX_NAMES[i.key] ?? q?.name ?? i.key.slice(3);
+      return h_flex().id(`row-${i.key}`).h(30).pl(10).pr(4).gap(8).items_center().rounded(6).hover((s) => s.bg(t.hover))
+        .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(name))
+        .child(div().w(54).font_family(MONO).text_size(10.5).text_color(t.dim).child(index ? "INDEX" : i.key.slice(3)))
+        .child(div().w(84).text_size(12).font_semibold().text_color(q ? tint(t, q.change) : t.dim)
+          .child(!q ? "not found?" : index ? `${arrow(q.change)}${fmt(Math.abs(q.change))}` : `${arrow(q.change)}${fmt(Math.abs(q.pct))}%`))
+        // 📌 pinned: stays in place; otherwise it takes turns in the ticker.
+        .child(div().id(`pin-${i.key}`).h(22).px(7).flex().items_center().rounded(5).text_size(11).cursor_pointer()
+          .border_1().border_color(i.pinned ? t.accent : t.input).bg(i.pinned ? t.selected : "#00000000")
+          .text_color(i.pinned ? t.foreground : t.dim).hover((s) => s.text_color(t.foreground))
+          .tooltip(i.pinned ? "Pinned: always shown · click to put it in the ticker" : "In the ticker · click to pin it")
+          .on_click(() => setItems((items) => items.map((x) => x.key === i.key ? { ...x, pinned: !x.pinned } : x)))
+          .child(i.pinned ? "📌 Pinned" : "⇅ Ticker"))
+        .child(div().id(`rm-${i.key}`).size(22).flex().items_center().justify_center().rounded(5).text_color(t.dim).cursor_pointer()
+          .hover((s) => s.bg(t.raised).text_color(t.foreground)).tooltip("Remove")
+          .on_click(() => setItems((items) => items.filter((x) => x.key !== i.key))).child("×"));
     };
-    // One card per market: flag "logo", title, its index (fixed), then your stocks.
     const section = (m) => {
-      const M = MARKETS[m];
-      const mine = c.symbols.filter((k) => market(k) === m);
+      const mine = c.items.filter((i) => market(i.key) === m);
       return v_flex().rounded(10).border_1().border_color(t.border).bg(t.surface).overflow_hidden()
-        .child(h_flex().h(36).px(10).gap(8).items_center().border_b(1).border_color(t.border)
-          .child(div().w(4).h(18).rounded(2).bg(M.color))
-          .child(div().text_size(18).child(M.flag))
-          .child(div().flex_1().text_size(13.5).font_semibold().child(M.title))
-          .child(div().h(18).px(6).flex().items_center().rounded(4).bg(M.color).text_size(10.5).font_bold().text_color("#ffffff").child(M.label)))
+        .child(h_flex().h(36).px(10).gap(10).items_center().border_b(1).border_color(t.border)
+          .child(this.label(t, m))
+          .child(div().flex_1().text_size(13.5).font_semibold().child(MARKETS[m].title))
+          .child(div().text_size(11).text_color(isOpen(m) ? UP : t.dim).child(isOpen(m) ? "● Open" : "○ Closed")))
         .child(v_flex().p(4).gap(1)
-          .children(INDICES.filter((i) => market(i.key) === m).map((i) => row(i.key, i.name, false)))
-          .when(Boolean(mine.length), (el) => el.child(div().h(1).mx(8).my(2).bg(t.border)))
-          .children(mine.map((k) => row(k, null, true)))
+          .children(mine.map(row))
           .when(!mine.length, (el) => el.child(div().px(10).py(6).text_size(11.5).text_color(t.dim)
-            .child(m === "tw" ? "No Taiwan stocks yet — add one above (e.g. 2330)" : "No US stocks yet — add one above (e.g. AAPL)"))));
+            .child(m === "tw" ? "Nothing yet — add one above (e.g. 2330)" : "Nothing yet — add one above (e.g. AAPL)"))));
     };
     return v_flex().id("stocks-config").track_focus(this.handle).size_full().p(18).gap(14).bg(t.popover).text_color(t.foreground)
       .on_key_down((e, cx) => {
@@ -299,17 +339,14 @@ export default class Stocks extends View {
         .child(div().text_size(15).font_semibold().child("Stocks"))
         .child(btn("st-done", "Done", () => closeOverlay(p.overlay), true)))
       .child(v_flex().gap(6)
-        .child(label("Add a stock — numbers go to Taiwan (2330, 00878), letters to US (AAPL)"))
+        .child(caption("Add — numbers go to Taiwan (2330, 00878), letters to US (AAPL); indices: .IXIC .DJI .SOX, O00 (櫃買)"))
         .child(h_flex().gap(8)
           .child(Input.new(this.input).flex_1().h(32).px(10).rounded(8).border_1().border_color(this.bad ? DOWN : t.accent).bg(t.background).text_size(12.8))
           .child(btn("st-add", "Add", (_e, cx) => this.add(cx)))))
       .child(v_flex().id("st-list").flex_1().min_h(0).gap(10).overflow_y_scroll().child(section("us")).child(section("tw")))
-      .child(v_flex().gap(6).child(label("Refresh every"))
-        .child(h_flex().gap(4).p(3).rounded(8).bg(t.surface).border_1().border_color(t.border)
-          .children(EVERY.map((m) => div().id(`st-every-${m}`).flex_1().h(26).flex().items_center().justify_center().rounded(6).text_size(12.5).cursor_pointer()
-            .bg(c.every === m ? t.raised : "#00000000").text_color(c.every === m ? t.foreground : t.muted)
-            .when(c.every === m, (el) => el.font_semibold().shadow_xs()).hover((s) => s.text_color(t.foreground))
-            .on_click(() => save({ every: m })).child(`${m} min`)))))
-      .child(div().text_size(10.5).text_color(t.dim).child("Speed follows the repo ticker at the bottom · up green, down red"));
+      .child(h_flex().gap(16).items_end()
+        .child(v_flex().gap(6).child(caption("Ticker: seconds on each")).child(stepper("st-pause", c.pause, "s", 2, 30, 1, (v) => save({ pause: v }))))
+        .child(v_flex().gap(6).child(caption("Pinned: refresh every")).child(stepper("st-every", c.every, "s", 5, 120, 5, (v) => save({ every: v })))))
+      .child(div().text_size(10.5).text_color(t.dim).child("Ticker items refresh as they come up (if older than 15 s). Closed markets: every 5 min at most."));
   }
 }

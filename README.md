@@ -56,9 +56,12 @@ New Zealand (Wikimedia Commons), usable with `"props": {"src": "backgrounds/aesp
 
 ## Stock bar
 
-The top bar's right side: the indices fixed on the left (US in blue: S&P 500, Nasdaq, Dow;
-Taiwan in amber: TAIEX; points and percent), then your stocks scrolling, grouped US then
-Taiwan behind 🇺🇸 US / 🇹🇼 TW badges (price and percent), then the + new-tab menu. Up is green,
-down red; it scrolls at the repo ticker's speed. Click it to add (`2330`, `00878`, `AAPL`) or
-remove stocks and pick the refresh time (1/2/5 min). Quotes come from CNBC (US) and the
-TWSE's public quote service (Taiwan, listed and OTC); no API key. Mod: `mods/jayson-stocks`.
+The top bar's right side has a group per market, `▎US` and `▎TW` (terminal-style labels):
+its pinned items stay put, the rest take turns in the group's own one-line ticker, which
+slides up to the next one and stays N seconds on each. Indices show the points they moved,
+stocks their price and percent; up green, down red. Click a group to add (`2330`, `AAPL`,
+`.IXIC`), pin/unpin or remove items and set the timing; ↻ refreshes now; + opens a new tab.
+Refreshing is gentle on the TWSE (it blocks callers asking more than ~3 times in 5 s): pinned
+items every N s (≥ 5) while their market is open, ticker items when they come up if older
+than 15 s, closed markets every 5 min at most, Taiwan calls ≥ 2 s apart. Quotes: CNBC (US)
+and the TWSE's public quote service (Taiwan); no API key. Mod: `mods/jayson-stocks`.
