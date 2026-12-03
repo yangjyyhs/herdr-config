@@ -1,4 +1,4 @@
-# Draws the Agent buddy's pixel-art scenes, one PPM per frame (72x90, the shape of its block).
+# Draws the Agent buddy's pixel-art scenes, one PPM per frame (72x52, cut off at the feet: the mod stands it on its caption).
 # Only the buddy and its things are drawn; everything else is magenta (#ff00ff), which make.sh
 # turns transparent, so Herdr's own sidebar colour shows through.
 # Usage: awk -v scene=typing|sleep -v f=3 -f draw.awk > frame.ppm   (make.sh runs it for every frame)
@@ -16,7 +16,7 @@ function buddy(x, y, pose, f) {
   rect(x + 1, y + 9, 1, 2, C("Od")); rect(x + 4, y + 9, 1, 2, C("Od")); rect(x + 9, y + 9, 1, 2, C("Od")); rect(x + 12, y + 9, 1, 2, C("Od"))
 }
 BEGIN {
-  W = 72; H = 90; OX = 12; OY = 26
+  W = 72; OY = 14; H = OY + 38; OX = 12   # the bottom row is where the feet stand
   split("O 217 119 87|Od 176 88 60|Ol 236 150 116|K 24 22 28|W 244 244 240|" \
         "wood 128 88 58|woodd 98 66 42|dark 46 50 60|screen 18 22 32|shadow 0 0 1|" \
         "g1 120 220 140|g2 120 170 250|g3 240 140 190|g4 250 210 110|leaf 90 160 90|pot 190 110 70|" \
@@ -37,6 +37,7 @@ BEGIN {
     if (f % 8 >= 2) px(10, 26 + int((f % 8) / 2), C("drop"))
   }
   else if (scene == "sleep") {
+    OY -= 3   # the bed stands on its legs, 3 below the buddy's feet line
     rect(4, 34, 40, 4, C("bed")); rect(4, 37, 40, 1, C("bedd")); rect(4, 38, 2, 3, C("woodd")); rect(42, 38, 2, 3, C("woodd")); rect(3, 28, 2, 13, C("woodd"))
     rect(6, 29, 9, 5, C("W"))
     breathe = (int(f / 6) % 2)

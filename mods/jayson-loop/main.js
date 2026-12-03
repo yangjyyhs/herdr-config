@@ -20,7 +20,7 @@
 // join the rest of the current round, removed ones drop out.
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, theme, exec, appHome, home, checking, shared, setShared, openOverlay, closeOverlay, pickFolder, run, layout, agents } from "herdr";
+import { props, settings, theme, exec, appHome, home, checking, shared, setShared, openOverlay, closeOverlay, pickFolder, run, layout, agents } from "herdr";
 
 const KEY = "loop.bag";
 const CONFIG = "loop.config";
@@ -144,12 +144,16 @@ export default class Loop extends View {
     const caption = mood === "broke" ? `💸 Broke — ${this.backAt() ? `back at ${this.backAt()}` : "back soon-ish"}`
       : mood === "dance" ? `⚒ ${n} AI Agent${n === 1 ? "" : "s"} at work`
       : "💤 No agents — on a break";
-    return div().id("buddy").relative().size_full().overflow_hidden().bg(t.chrome).cursor_pointer()
+    // The picture (72x52, cut off at the feet) stands on the caption: full width, its height
+    // from that, at the bottom of the block.
+    const w = this.bw ?? 0;
+    return v_flex().id("buddy").relative().size_full().overflow_hidden().bg(t.chrome).cursor_pointer().justify_end()
+      .on_size_change((size, cx) => { const bw = size.width / (settings()?.zoom || 1); if (Math.abs((this.bw ?? 0) - bw) > 0.5) { this.bw = bw; cx.notify(); } })
       .on_hover((h, cx) => { this.hovered = h; cx.notify(); })
       .tooltip(list.length > 1 ? "Click for another scene" : "")
       .on_click((_e, cx) => { this.bi++; this.bSince = Date.now(); cx.notify(); })
-      .when(Boolean(src), (el) => el.child(image(src).size_full()))
-      .child(div().absolute().bottom_0().left_0().right_0().py(6).px(8).text_color(t.muted)
+      .when(Boolean(src) && w > 0, (el) => el.child(image(src).w(w).h(w * 52 / 72).flex_none()))
+      .child(div().flex_none().w_full().pb(6).pt(2).px(8).text_color(t.muted)
         .text_size(11.5).text_center().truncate().child(caption))
       .when(this.hovered, (el) => el.child(gear).child(power));
   }
