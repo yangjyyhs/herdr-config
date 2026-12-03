@@ -325,9 +325,9 @@ export default class Loop extends View {
     }
     const mood = this.mood();
     // Agent buddy: the buttons sit just above the buddy's scene (the picture stands on a
-    // ~24 px caption; its drawing starts ~22/52 of the way down), not in the far corner.
+    // ~24 px caption; its drawing starts ~11/52 of the way down), not in the far corner.
     const imgH = (this.bw ?? 0) * 52 / 72;
-    const cornerTop = c.source === "agent" && this.bh ? Math.max(6, this.bh - 24 - imgH + imgH * 22 / 52 - 30) : 6;
+    const cornerTop = c.source === "agent" && this.bh ? Math.max(6, this.bh - 24 - imgH + imgH * 11 / 52 - 30) : 6;
     const corner = (id, label, tip, action, right) => div().id(id).absolute().top(cornerTop).right(right).size(24).rounded(6).flex().items_center().justify_center()
       .bg("#000000aa").text_color("#ffffff").text_size(13).cursor_pointer().hover((s) => s.bg("#000000dd"))
       .tooltip(tip)
