@@ -7,7 +7,6 @@
 !/scripts/
 !/backgrounds/
 !/Gifs/
-!/Window/
 !/docs/
 !/keys.json
 !/settings.json
@@ -23,11 +22,9 @@ gpui-kit.d.ts
 jsconfig.json
 .DS_Store
 
-# Images for the sidebar loop (Gifs/, Window/): on this machine only (not ours to publish)
+# Images for the sidebar loop (Gifs/): on this machine only (not ours to publish)
 /Gifs/**
 !/Gifs/*/
 !/Gifs/*/.gitkeep
-/Window/*
-!/Window/.gitkeep
 /backgrounds/.loop-folder
 /backgrounds/.loop-still/
