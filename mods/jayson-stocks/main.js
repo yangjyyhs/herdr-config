@@ -171,7 +171,8 @@ export default class Stocks extends View {
     cx.notify();
     cx.timer.after(SLIDE + 40, (cx) => {
       k.pos = (k.pos + 1) % Math.max(1, n);
-      k.lap++;
+      // Back at the first: a new column at top 0, so it jumps there without sliding.
+      if (k.pos === 0) k.lap++;
       k.moving = false;
       k.since = Date.now();
       cx.notify();
@@ -237,14 +238,27 @@ export default class Stocks extends View {
   }
 
   // One line tall: the shown item, and below it the next one that slides up.
+  // One line tall. Inside, every item stacked in a column (and the first again at the
+  // end, to wrap), moved up one line per slide. Each line's width is measured; the
+  // ticker takes the width of the one it shows and eases to the next one's as it slides,
+  // so there's never blank space after it.
   ticker(t, m, keys, quotes) {
     const k = this.tk[m];
-    const cur = keys[k.pos % keys.length], next = keys[(k.pos + 1) % keys.length];
-    return div().id(`tk-${m}`).relative().w(190).h(ROW).flex_none().overflow_hidden()
-      .child(v_flex().id(`tk-${m}-${k.lap}`).absolute().left(0).right(0)
-        .top(k.moving ? -ROW : 0).transition("top", { duration: SLIDE, easing: "ease-in-out" })
-        .child(h_flex().h(ROW).items_center().child(this.item(t, cur, quotes[cur])))
-        .when(keys.length > 1, (el) => el.child(h_flex().h(ROW).items_center().child(this.item(t, next, quotes[next])))));
+    const shown = k.pos % keys.length;
+    const list = keys.length > 1 ? [...keys, keys[0]] : keys;
+    const widths = (this.widths ??= { us: {}, tw: {} })[m];
+    const target = widths[keys[(shown + (k.moving ? 1 : 0)) % keys.length]];
+    const zoom = settings()?.zoom || 1;
+    return div().id(`tk-${m}`).h(ROW).flex_none().overflow_hidden()
+      .when(target > 0, (el) => el.w(target).transition("width", { duration: SLIDE, easing: "ease-in-out" }))
+      .child(v_flex().id(`tk-${m}-${k.lap}`).relative().items_start()
+        .top(-(shown + (k.moving ? 1 : 0)) * ROW).transition("top", { duration: SLIDE, easing: "ease-in-out" })
+        .children(list.map((key, i) => h_flex().id(`tkw-${m}-${i}`).flex_none().h(ROW).items_center()
+          .on_size_change((size, cx) => {
+            const w = Math.ceil(size.width / zoom);
+            if (i < keys.length && Math.abs((widths[key] ?? 0) - w) > 0.5) { widths[key] = w; cx.notify(); }
+          })
+          .child(this.item(t, key, quotes[key])))));
   }
 
   render() {
