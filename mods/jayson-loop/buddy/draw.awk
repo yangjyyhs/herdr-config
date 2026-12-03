@@ -1,4 +1,4 @@
-# Draws the Agent buddy's pixel-art scenes, one PPM per frame (72x72: a 48x48 scene in the
+# Draws the Agent buddy's pixel-art scenes, one PPM per frame (72x90, the shape of its block: a 48x48 scene in the
 # middle, its walls, sky and floor running out to the edges, so the buddy stays small).
 # Usage: awk -v scene=typing -v f=3 -f draw.awk > frame.ppm   (make.sh runs it for every frame)
 function C(n) { return col[n] }
@@ -25,7 +25,7 @@ function buddy(x, y, pose, f,   lift) {
 }
 function brick(x, y, w) { rect(x, y, w, 3, C("R")); rect(x, y + 2, w, 1, C("Rd")); px(x + int(w / 2), y, C("Rd")); px(x + int(w / 2), y + 1, C("Rd")) }
 BEGIN {
-  W = 72; H = 72; OX = 12; OY = 16
+  W = 72; H = 90; OX = 12; OY = 26
   split("O 217 119 87|Od 176 88 60|Ol 236 150 116|K 24 22 28|W 244 244 240|R 186 74 52|Rd 140 52 38|" \
         "wall 244 236 222|floor 196 160 124|wood 128 88 58|woodd 98 66 42|dark 46 50 60|screen 18 22 32|" \
         "g1 120 220 140|g2 120 170 250|g3 240 140 190|g4 250 210 110|leaf 90 160 90|pot 190 110 70|" \
