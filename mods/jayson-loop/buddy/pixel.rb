@@ -12,7 +12,9 @@ C = {
   s0: "16222e", cg: "8be38a", cb: "7cc4ff", cp: "ff86c0", cy: "ffd86b", cx: "6e7f91",
   wh: "fff7ea", wh2: "dccfbe", b1: "9cc0ff", b2: "5d86d6", b3: "3e5ea8",
   g1: "9ad866", g2: "58a447", g3: "3a7a3a", t1: "e07a4a", t2: "ad5230",
-  cof: "6b3e26", steam: "d8dce6", zz: "d6defc", pink: "ff9aa8", moon: "fff0b0", moon2: "e8cf7a"
+  cof: "6b3e26", steam: "d8dce6", zz: "d6defc", pink: "ff9aa8", moon: "fff0b0", moon2: "e8cf7a",
+  k1: "d6c8b4", k2: "b9a990", k3: "8e7f6a", s1: "eeb08e", s2: "d98e68", s3: "ad6a4e", blush: "e7a3a0",
+  r1: "e3c9bf", r2: "cfaca3", r3: "a3827c", bub: "c9d8e6", zzs: "9c98b4"
 }
 
 class Layer
@@ -22,6 +24,7 @@ class Layer
   def rect(x, y, w, h, c); h.times { |j| w.times { |i| px(x + i, y + j, c) } }; end
   # A rectangle with round corners of radius r.
   def rrect(x, y, w, h, c, r = 2)
+    r = [r, (w - 1) / 2, (h - 1) / 2].min
     h.times do |j|
       w.times do |i|
         cx = i.clamp(r, w - 1 - r); cy = j.clamp(r, h - 1 - r)
@@ -50,9 +53,9 @@ class Layer
   end
 end
 
-def zee(l, x, y, s) # a "Z", s pixels wide
-  l.rect(x, y, s, 1, :zz); l.rect(x, y + s - 1, s, 1, :zz)
-  (1...s - 1).each { |i| l.px(x + s - 1 - i, y + i, :zz) }
+def zee(l, x, y, s, c = :zzs) # a "Z", s pixels wide
+  l.rect(x, y, s, 1, c); l.rect(x, y + s - 1, s, 1, c)
+  (1...s - 1).each { |i| l.px(x + s - 1 - i, y + i, c) }
 end
 
 def typing(f) # 20 frames
@@ -133,56 +136,42 @@ def typing(f) # 20 frames
   ls
 end
 
-def sleep(f) # 24 frames
+def sleep(f) # 24 frames: a small buddy curled up on a cushion, in soft, quiet colours
   ls = []; b = (f / 6) % 2
-  sky = Layer.new
-  sky.rrect(84, 4, 10, 10, :moon, 4); 10.times { |j| 10.times { |i| sky.g.delete([87 + i, 2 + j]) if (i - 4)**2 + (j - 4)**2 <= 18 } }
-  sky.outline
-  [[70, 8, 0], [100, 18, 8], [62, 20, 16]].each do |(x, y, o)|
-    t = (f + o) % 24
-    next if t >= 16
-    sky.px(x, y, :cy); if t % 8 < 4 then sky.px(x - 1, y, :moon2); sky.px(x + 1, y, :moon2); sky.px(x, y - 1, :moon2); sky.px(x, y + 1, :moon2) end
-  end
-  ls << sky
+  cush = Layer.new
+  cush.rrect(26, 66, 56, 12, :k2, 5); cush.shade(:k1, :k3)
+  cush.rrect(31, 66, 46, 4, :k3, 1) # the dip it sleeps in
+  ls << cush.outline
 
-  bed = Layer.new
-  bed.rrect(4, 34, 9, 44, :w2, 3); bed.rrect(95, 48, 8, 30, :w2, 3)
-  bed.rect(12, 63, 84, 6, :w1); bed.rect(16, 69, 3, 9, :w2); bed.rect(90, 69, 3, 9, :w2)
-  ls << bed.shade(:w1, :w3).outline
-  mat = Layer.new; mat.rect(12, 57, 83, 6, :wh); ls << mat.shade(:wh, :wh2).outline
-
-  pil = Layer.new; pil.rrect(13, 48, 22, 10, :wh, 3); ls << pil.shade(:wh, :wh2).outline
-
-  body = Layer.new; y = 37 - b
-  body.rrect(17, y, 26, 22, :o2, 5); body.shade(:o1, :o3)
-  [25, 34].each { |x| body.px(x, y + 10, :out); body.px(x + 1, y + 11, :out); body.px(x + 2, y + 11, :out); body.px(x + 3, y + 10, :out) }
-  body.rect(23, y + 13, 2, 1, :pink); body.rect(37, y + 13, 2, 1, :pink)
+  body = Layer.new; y = 53 - b
+  body.rrect(38, y, 26, 15 + b, :s2, 6); body.shade(:s1, :s3)
+  body.px(42, y + 2, :s1); body.px(43, y + 2, :s1)
+  [41, 48].each { |x| body.px(x, y + 7, :out); body.px(x + 1, y + 8, :out); body.px(x + 2, y + 8, :out); body.px(x + 3, y + 7, :out) }
+  body.rect(40, y + 10, 2, 1, :blush); body.rect(49, y + 10, 2, 1, :blush)
+  body.px(46, y + 10, :out)
   ls << body.outline
 
-  cap = Layer.new
-  cap.rect(18, y - 2, 24, 3, :wh)
-  6.times { |r| cap.rect(19 + r, y - 3 - r, 20 - r * 3, 1, :b2) }
-  cap.rect(24, y - 9, 4, 1, :b2); cap.rect(21, y - 9, 3, 2, :b2)
-  cap.shade(:b1, :b3); cap.rect(18, y - 2, 24, 3, :wh); cap.rect(18, y, 24, 1, :wh2)
-  cap.rrect(15, y - 11, 5, 5, :wh, 2)
-  ls << cap.outline
-
-  bl = Layer.new; top = 51 - b
-  bl.rrect(28, top, 69, 14 + b, :b2, 2)
-  bl.shade(:b1, :b3)
-  bl.g.keys.each { |(x, yy)| bl.g[[x, yy]] = :b1 if bl.g[[x, yy]] == :b2 && ((x - 28) / 6 + (yy - top) / 4).even? && yy > top + 2 }
-  bl.rect(28, top, 69, 3, :wh); bl.rect(28, top + 2, 69, 1, :wh2)
+  # Tucked in up to its shoulders: a soft blanket with a folded-over top edge.
+  bl = Layer.new; tb = y + 9
+  bl.rrect(51, tb, 18, 70 - tb, :r2, 4); bl.shade(:r1, :r3)
+  bl.g.keys.each { |(x, yy)| bl.g[[x, yy]] = :r1 if bl.g[[x, yy]] == :r2 && (x - 51) % 4 == 2 }
+  bl.rect(52, tb, 16, 2, :r1); bl.rect(52, tb + 2, 16, 1, :r3)
   ls << bl.outline
-  hand = Layer.new; hand.rrect(40, top - 2, 6, 4, :o2, 1); ls << hand.shade(:o1, :o3).outline
+  paw = Layer.new; paw.rrect(57, y + 7, 5, 4, :s2, 1); ls << paw.shade(:s1, :s3).outline
+
+  # A snot bubble that swells and shrinks with the breath.
+  r = [2, 2, 3, 3, 3, 2][(f / 4) % 6]
+  bub = Layer.new; bub.rrect(36 - r * 2, y + 9 - r, r * 2 + 1, r * 2 + 1, :bub, r)
+  bub.px(37 - r * 2, y + 10 - r, :wh) if r > 1
+  ls << bub.outline
 
   zl = Layer.new
-  3.times do |i|
-    t = (f + i * 8) % 24
-    next if t >= 20
-    s = t < 7 ? 4 : 5
-    zee(zl, 47 + t / 2, 34 - t, s)
+  2.times do |i|
+    t = (f + i * 12) % 24
+    next if t >= 18
+    zee(zl, 62 + t / 3, 46 - t, t < 8 ? 4 : 5)
   end
-  ls << zl.outline
+  ls << zl
   ls
 end
 
