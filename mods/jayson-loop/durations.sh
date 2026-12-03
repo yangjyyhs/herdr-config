@@ -1,9 +1,9 @@
 #!/bin/sh
-# Prints "<file>\t<ms per play>" for each image in a folder: the sum of its frame
+# Prints "<file>\t<ms per play>" for each image in a folder and its subfolders: the sum of its frame
 # durations (WebP ANMF chunks, GIF graphic-control delays); 0 for still images.
 # Usage: durations.sh <folder>
 cd "$1" 2>/dev/null || exit 0
-for f in *; do
+for f in * */*; do
   case "$f" in
     *.webp|*.WEBP) xxd -p "$f" | tr -d '\n' | awk -v name="$f" '
       function le(s, n,   i, v) { v = 0; for (i = n; i >= 1; i--) v = v * 256 + strtonum("0x" substr(s, 2 * i - 1, 2)); return v }

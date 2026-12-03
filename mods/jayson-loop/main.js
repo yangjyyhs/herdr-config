@@ -1,7 +1,8 @@
 // Plays the images of one folder in its block — .webp/.gif animations and .jpg/.png photos —
 // a new one every N seconds, each looping meanwhile. Click it to skip to the next one now.
 // Hover shows ⚙: choose another folder (macOS folder picker), back to the default
-// (Aespa/ at the top of the Herdr home), and the seconds per image. A folder with no images leaves it empty.
+// (Gifs/ at the top of the Herdr home), and the seconds per image. Subfolders count too (one level), so
+// Gifs/ plays Aespa and NBA mixed; pick Gifs/NBA for just that one. No images leaves it empty.
 // Settings are shared state "loop.config" { dir: absolute path | null, every: seconds,
 //   mode: "seconds" | "plays", plays: N } — "plays" switches after an animation played N times
 //   (its length from durations.sh: the sum of its frame durations); still photos keep `every`.
@@ -18,7 +19,7 @@ import { props, theme, exec, appHome, home, checking, shared, setShared, openOve
 
 const KEY = "loop.bag";
 const CONFIG = "loop.config";
-const DEFAULT_DIR = "Aespa";
+const DEFAULT_DIR = "Gifs";
 const LINK = "backgrounds/.loop-folder";
 const STILLS = "backgrounds/.loop-still"; // the paused picture (first frame), regenerated
 const BLOCK = "aespa-loop"; // the layout block this sits in (resized when turned off / on)
@@ -49,7 +50,7 @@ export default class Loop extends View {
     this.dirKey = saved?.dirKey ?? null;
     this.since = Date.now();
     this.hovered = false;
-    this.durations = {}; // file name -> ms per play (0: a still image)
+    this.durations = {}; // image path -> ms per play (0: a still image)
     if (checking()) return;
     this.scan(cx);
     cx.timer.every(5 * 60 * 1000, (cx) => this.scan(cx));
@@ -109,8 +110,7 @@ export default class Loop extends View {
 
   // How long the image on screen stays: N seconds, or N plays of its animation.
   turnMs(c = config()) {
-    const name = (this.bag[this.pos] ?? "").split("/").pop();
-    const one = this.durations[name] ?? 0;
+    const one = this.durations[this.bag[this.pos]] ?? 0;
     return c.mode === "plays" && one > 0 ? Math.max(1000, one * c.plays) : c.every * 1000;
   }
 
@@ -120,7 +120,7 @@ export default class Loop extends View {
       try {
         const r = await exec("/bin/sh", [`${appHome()}/mods/jayson-loop/durations.sh`, `${appHome()}/${rel}`], { timeout: 120000 });
         const d = {};
-        for (const line of r.stdout.split("\n")) { const [f, ms] = line.split("\t"); if (f) d[f] = Number(ms) || 0; }
+        for (const line of r.stdout.split("\n")) { const [f, ms] = line.split("\t"); if (f) d[`${rel}/${f}`] = Number(ms) || 0; }
         this.durations = d;
         cx.notify();
       } catch {}
@@ -151,14 +151,14 @@ export default class Loop extends View {
     const key = c.dir ?? DEFAULT_DIR;
     cx.spawn(async (cx) => {
       try {
-        // A folder in the Herdr home ("NBA") is used as is; one picked elsewhere
+        // A folder in the Herdr home ("Gifs") is used as is; one picked elsewhere
         // (an absolute path) is linked in so image() can show it.
         let rel = c.dir ?? DEFAULT_DIR;
         if (c.dir?.startsWith("/")) {
           await exec("ln", ["-sfn", c.dir, `${appHome()}/${LINK}`]);
           rel = LINK;
         }
-        const r = await exec("sh", ["-c", 'cd "$1" 2>/dev/null && ls -1 | grep -iE "\\.(webp|gif|jpe?g|png)$"', "ls", `${appHome()}/${rel}`]);
+        const r = await exec("sh", ["-c", 'cd "$1" 2>/dev/null && find -L . -maxdepth 2 -type f ! -name ".*" | sed "s|^\\./||" | sort | grep -iE "\\.(webp|gif|jpe?g|png)$"', "ls", `${appHome()}/${rel}`]);
         this.files = r.stdout.split("\n").filter(Boolean).map((f) => `${rel}/${f}`);
         this.readDurations(rel, cx);
         if (key !== this.dirKey) { this.dirKey = key; this.bag = this.newRound(null); this.pos = 0; this.since = Date.now(); }
