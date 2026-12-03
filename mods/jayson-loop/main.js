@@ -9,6 +9,11 @@
 // Herdr shows images from its own home only, so a chosen folder is linked in as
 // backgrounds/.loop-folder (a symlink).
 //
+// Or "Agent buddy" (config.source "agent"): a pixel-art buddy instead of the folder —
+// buddy/work/* while an AI agent works (typing, carrying bricks), buddy/idle/* otherwise
+// (sleeping, PS5), a new scene every `every` s. buddy/make.sh draws them (draw.awk); any
+// .webp/.gif dropped in those folders joins in.
+//
 // No repeats: a shuffled "bag" — every file plays once before any plays again. The bag and
 // where it is are kept in localStorage, so a reload or restart carries on; a new round never
 // opens with the one that just played; files added to the folder (re-read every 5 minutes)
@@ -20,6 +25,7 @@ import { props, theme, exec, appHome, home, checking, shared, setShared, openOve
 const KEY = "loop.bag";
 const CONFIG = "loop.config";
 const DEFAULT_DIR = "Gifs";
+const BUDDY = "mods/jayson-loop/buddy";
 const LINK = "backgrounds/.loop-folder";
 const STILLS = "backgrounds/.loop-still"; // the paused picture (first frame), regenerated
 const BLOCK = "aespa-loop"; // the layout block this sits in (resized when turned off / on)
@@ -35,7 +41,7 @@ const config = () => {
   const c = shared(CONFIG) ?? {};
   return { dir: c.dir ?? null, every: Math.max(5, Math.min(120, Number(c.every) || 20)),
     mode: c.mode === "plays" ? "plays" : "seconds", plays: Math.max(1, Math.min(10, Number(c.plays) || 2)),
-    off: Boolean(c.off), height: Math.max(120, Number(c.height) || 360) };
+    off: Boolean(c.off), source: c.source === "agent" ? "agent" : "gifs", height: Math.max(120, Number(c.height) || 360) };
 };
 const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const shortPath = (p) => { const h = home(); return p && h && p.startsWith(h) ? "~" + p.slice(h.length) : p ?? ""; };
@@ -51,13 +57,23 @@ export default class Loop extends View {
     this.since = Date.now();
     this.hovered = false;
     this.durations = {}; // image path -> ms per play (0: a still image)
+    this.buddy = { work: [], idle: [] }; // the Agent buddy's scenes
+    this.bi = 0; this.bSince = Date.now();
     if (checking()) return;
-    this.scan(cx);
-    cx.timer.every(5 * 60 * 1000, (cx) => this.scan(cx));
+    this.scan(cx); this.scanBuddy(cx);
+    cx.timer.every(5 * 60 * 1000, (cx) => { this.scan(cx); this.scanBuddy(cx); });
     // 1 s tick: advance once `every` seconds have passed since the last change (a click
     // resets the clock), and pick up a new folder chosen in the settings.
     cx.timer.every(1000, (cx) => {
       const c = config();
+      // Agent buddy: a new scene when the mood changes, and every `every` s.
+      if (c.source === "agent") {
+        const mood = this.mood();
+        if (mood !== this.bMood) { this.bMood = mood; this.bi = Math.floor(Math.random() * 64); this.bSince = Date.now(); cx.notify(); }
+        else if (!c.off && Date.now() - this.bSince >= c.every * 1000) { this.bi++; this.bSince = Date.now(); cx.notify(); }
+        return;
+      }
+      this.bMood = null;
       if ((c.dir ?? DEFAULT_DIR) !== this.dirKey) { this.scan(cx); return; }
       // Show time only while an AI agent works and tokens are left; otherwise the
       // picture freezes (a still of it) and the clock waits.
@@ -106,6 +122,36 @@ export default class Loop extends View {
         cx.notify();
       } catch { this.still = null; }
     });
+  }
+
+  // The buddy's scenes: buddy/work and buddy/idle (animations or pictures).
+  scanBuddy(cx) {
+    cx.spawn(async (cx) => {
+      for (const kind of ["work", "idle"]) {
+        try {
+          const r = await exec("sh", ["-c", 'cd "$1" 2>/dev/null && ls -1 | grep -iE "\\.(webp|gif|jpe?g|png)$"', "ls", `${appHome()}/${BUDDY}/${kind}`]);
+          this.buddy[kind] = r.stdout.split("\n").filter(Boolean).map((f) => `${BUDDY}/${kind}/${f}`);
+        } catch {}
+      }
+      cx.notify();
+    });
+  }
+
+  renderBuddy(t, c, mood, gear, power) {
+    const list = mood === "dance" ? this.buddy.work : this.buddy.idle;
+    const src = list.length ? list[this.bi % list.length] : null;
+    const n = agents().filter((a) => a.status === "working").length;
+    const caption = mood === "broke" ? `💸 Broke — ${this.backAt() ? `back at ${this.backAt()}` : "back soon-ish"}`
+      : mood === "dance" ? `⚒ ${n} AI Agent${n === 1 ? "" : "s"} at work`
+      : "💤 No agents — on a break";
+    return div().id("buddy").relative().size_full().overflow_hidden().bg(mood === "dance" ? "#f4ecde" : "#202440").cursor_pointer()
+      .on_hover((h, cx) => { this.hovered = h; cx.notify(); })
+      .tooltip(list.length > 1 ? "Click for another scene" : "")
+      .on_click((_e, cx) => { this.bi++; this.bSince = Date.now(); cx.notify(); })
+      .when(Boolean(src), (el) => el.child(image(src).size_full()))
+      .child(div().absolute().bottom_0().left_0().right_0().py(4).px(8).bg("#000000a0").text_color("#ffffff")
+        .text_size(11.5).text_center().truncate().child(caption))
+      .when(this.hovered, (el) => el.child(gear).child(power));
   }
 
   // How long the image on screen stays: N seconds, or N plays of its animation.
@@ -191,6 +237,24 @@ export default class Loop extends View {
         .child(div().text_size(15).font_semibold().child("Loop settings"))
         .child(btn("ls-done", "Done", () => closeOverlay(props().overlay), true)))
       .child(v_flex().gap(6)
+        .child(div().text_size(11.5).text_color(t.dim).child("Show"))
+        .child(h_flex().gap(4).p(3).rounded(8).bg(t.surface).border_1().border_color(t.border)
+          .children([["gifs", "🎞 GIFs"], ["agent", "🤖 Agent buddy"]].map(([s, label]) => div().id(`ls-src-${s}`)
+            .flex_1().h(30).flex().items_center().justify_center().rounded(6).text_size(13).cursor_pointer()
+            .bg(c.source === s ? t.raised : "#00000000").text_color(c.source === s ? t.foreground : t.muted)
+            .when(c.source === s, (el) => el.font_semibold().shadow_xs())
+            .hover((st) => st.text_color(t.foreground))
+            .on_click(() => set({ source: s })).child(label)))))
+      .when(c.source === "agent", (el) => el
+        .child(div().text_size(12).text_color(t.muted).child("A little buddy that works while your AI Agents work — typing away, hauling bricks — and naps or plays PS5 when none are running."))
+        .child(v_flex().gap(6)
+          .child(div().text_size(11.5).text_color(t.dim).child("Seconds per scene"))
+          .child(h_flex().gap(8).items_center()
+            .child(btn("lb-minus", "−", () => set({ every: Math.max(5, c.every - 5) })))
+            .child(div().w(70).text_center().text_size(15).font_semibold().child(`${c.every} s`))
+            .child(btn("lb-plus", "+", () => set({ every: Math.min(120, c.every + 5) }))))))
+      .when(c.source === "gifs", (el) => el
+      .child(v_flex().gap(6)
         .child(div().text_size(11.5).text_color(t.dim).child("Folder"))
         .child(div().px(10).py(7).rounded(6).bg(t.surface).border_1().border_color(t.border).truncate().text_size(12).text_color(t.muted)
           .child(c.dir?.startsWith("/") ? shortPath(c.dir) : `~/.config/herdr-app/${c.dir ?? DEFAULT_DIR}`))
@@ -227,7 +291,7 @@ export default class Loop extends View {
         .child(h_flex().gap(8).items_center()
           .child(btn("ls-minus", "−", () => set({ every: Math.max(5, c.every - 5) })))
           .child(div().w(70).text_center().text_size(15).font_semibold().child(`${c.every} s`))
-          .child(btn("ls-plus", "+", () => set({ every: Math.min(120, c.every + 5) })))));
+          .child(btn("ls-plus", "+", () => set({ every: Math.min(120, c.every + 5) }))))));
   }
 
   // On / off: off folds the block to a thin bar (BAR px) with a button to turn it back on;
@@ -261,9 +325,10 @@ export default class Loop extends View {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); action(); })
       .child(label);
-    const gear = corner("loop-gear", "⚙", "Folder and timing",
-      () => openOverlay({ mod: "jayson-loop", kind: "dialog", width: 420, height: config().mode === "plays" ? 410 : 340, props: { settings: true } }), 6);
+    const gear = corner("loop-gear", "⚙", "What to show, and timing",
+      () => openOverlay({ mod: "jayson-loop", kind: "dialog", width: 420, height: 480, props: { settings: true } }), 6);
     const power = corner("loop-power", "⏻", "Boss incoming? Hide it", () => this.setOn(false), 34);
+    if (c.source === "agent") return this.renderBuddy(t, c, mood, gear, power);
     // Not show time: the still, dimmed, with a word on top.
     if (src && mood !== "dance") {
       const [head, body] = mood === "broke"

@@ -56,6 +56,9 @@ only shows a still frame, so moving pictures go in a block. To refill the folder
 `backgrounds/aespa-loop.webp` is a CC BY 3.0 clip from "5 Facts To Get To Know aespa" by Warner Music
 New Zealand (Wikimedia Commons), usable with `"props": {"src": "backgrounds/aespa-loop.webp"}`.
 
+
+Or pick **🤖 Agent buddy** at the top of ⚙: a pixel-art buddy (drawn by `mods/jayson-loop/buddy/draw.awk`, built into WebPs by `buddy/make.sh`) that types at its computer or hauls bricks while an AI Agent works, and sleeps or plays PS5 when none do; a caption says how many agents are at work (or when the token limit comes back). Drop more `.webp`/`.gif` into `buddy/work/` or `buddy/idle/` to add scenes.
+
 ## Stock bar
 
 The top bar's right side has a group per market, `▎US` and `▎TW` (terminal-style labels):
