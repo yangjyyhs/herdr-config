@@ -3,7 +3,8 @@
 // Each group: its label (terminal style: dark frame, white mono text, a coloured line on
 // the left), its pinned items (fixed), then a one-line ticker of its other items that
 // slides up to the next one and stays N seconds on each.
-// Indices show the points they moved; stocks their price and percent. Up green, down red.
+// Indices show their level and the points they moved; stocks their price and percent.
+// Up green, down red.
 // Any item, index or stock, can be pinned or not, and removed, in the settings (click a group).
 //
 // Refreshing (the TWSE blocks callers that ask more than ~3 times in 5 s; its own data
@@ -232,7 +233,8 @@ export default class Stocks extends View {
     const row = h_flex().flex_none().gap(5).items_center().child(this.seg(name, t.foreground, true));
     if (!q) return row.child(this.seg("–", t.dim));
     const col = tint(t, q.change);
-    if (isIndex(key)) return row.child(this.seg(`${arrow(q.change)}${fmt(Math.abs(q.change))}`, col, true));
+    // An index: its level, then the points it moved.
+    if (isIndex(key)) return row.child(this.seg(fmt(q.price), t.muted)).child(this.seg(`${arrow(q.change)}${fmt(Math.abs(q.change))}`, col, true));
     return row.child(this.seg(fmt(q.price, q.price >= 1000 ? 0 : 2), t.muted))
       .child(this.seg(`${arrow(q.change)}${fmt(Math.abs(q.pct))}%`, col, true));
   }

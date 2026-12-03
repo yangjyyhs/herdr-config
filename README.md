@@ -58,7 +58,7 @@ New Zealand (Wikimedia Commons), usable with `"props": {"src": "backgrounds/aesp
 
 The top bar's right side has a group per market, `▎US` and `▎TW` (terminal-style labels):
 its pinned items stay put, the rest take turns in the group's own one-line ticker, which
-slides up to the next one and stays N seconds on each. Indices show the points they moved,
+slides up to the next one and stays N seconds on each. Indices show their level and the points they moved,
 stocks their price and percent; up green, down red. Click a group to add (`2330`, `AAPL`,
 `.IXIC`), pin/unpin or remove items and set the timing; ↻ refreshes now; + opens a new tab.
 Refreshing is gentle on the TWSE (it blocks callers asking more than ~3 times in 5 s): pinned
