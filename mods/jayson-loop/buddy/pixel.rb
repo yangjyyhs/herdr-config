@@ -65,53 +65,46 @@ def typing(f) # 20 frames
   chair.rect(8, 62, 28, 3, :w1); chair.rect(10, 65, 3, 13, :w2); chair.rect(31, 65, 3, 13, :w2)
   ls << chair.shade(:w1, :w3).outline
 
-  desk = Layer.new
-  desk.rect(40, 55, 66, 4, :w1); desk.rect(44, 59, 4, 19, :w2); desk.rect(99, 59, 4, 19, :w2); desk.rect(82, 59, 17, 6, :w2)
+  desk = Layer.new # a small desk: just the computer and a coffee
+  desk.rect(40, 55, 46, 4, :w1); desk.rect(44, 59, 3, 19, :w2); desk.rect(80, 59, 3, 19, :w2)
   ls << desk.shade(:w1, :w3).outline
-  desk.px(90, 61, :cy); desk.px(91, 61, :cy) # drawer handle
 
-  mon = Layer.new
-  mon.rrect(50, 24, 33, 27, :m2, 3); mon.rect(60, 51, 13, 4, :m2)
+  mon = Layer.new # a small retro computer
+  mon.rrect(53, 34, 22, 18, :m2, 2); mon.rect(60, 52, 8, 3, :m2)
   mon.shade(:m1, :m3)
-  mon.rrect(53, 27, 26, 20, :out, 2); mon.rrect(54, 28, 24, 18, :s0, 2)
-  mon.px(79, 48, f % 10 < 8 ? :cg : :m2)
+  mon.rrect(55, 36, 18, 13, :out, 1); mon.rrect(56, 37, 16, 11, :s0, 1)
+  mon.px(72, 50, f % 10 < 8 ? :cg : :m2)
   ls << mon.outline
-  # Code being typed: 5 lines, one every 4 frames.
-  code = [[[0, 3, :cb], [4, 7, :cx]], [[2, 4, :cp], [7, 9, :cg]], [[2, 3, :cy], [6, 5, :cx], [12, 4, :cb]],
-          [[4, 6, :cg], [11, 6, :cp]], [[0, 2, :cb], [3, 9, :cx]]]
-  k = f / 4; done = (f % 4 + 1) * 4
+  # Code being typed: 4 lines, one every 5 frames.
+  code = [[[0, 3, :cb], [4, 7, :cx]], [[2, 3, :cp], [6, 6, :cg]], [[2, 2, :cy], [5, 4, :cx], [10, 3, :cb]], [[0, 2, :cb], [3, 8, :cx]]]
+  k = f / 5; done = (f % 5 + 1) * 3
   code.each_with_index do |segs, i|
     next if i > k
     lim = i < k ? 99 : done
-    segs.each { |(x0, n, c)| n.times { |j| mon.px(56 + x0 + j, 30 + i * 3, c) if x0 + j < lim } }
+    segs.each { |(x0, n, c)| n.times { |j| mon.px(58 + x0 + j, 39 + i * 2, c) if x0 + j < lim } }
     if i == k && f % 2 == 0
       last = segs.map { |(x0, n, _)| [x0 + n, lim].min }.max
-      mon.rect(56 + last, 29 + i * 3, 1, 2, :wh)
+      mon.px(58 + last, 39 + i * 2, :wh)
     end
   end
-  if f % 4 == 3 # a sparkle when a line is done
-    sp = Layer.new; sp.px(86, 22, :cy); sp.px(85, 23, :cy); sp.px(87, 23, :cy); sp.px(86, 24, :cy); sp.px(86, 23, :wh); ls << sp
+  if f % 5 == 4 # a sparkle when a line is done
+    sp = Layer.new; sp.px(77, 31, :cy); sp.px(76, 32, :cy); sp.px(78, 32, :cy); sp.px(77, 33, :cy); sp.px(77, 32, :wh); ls << sp
   end
 
   kb = Layer.new
-  kb.rect(43, 53, 18, 2, :m2); kb.shade(:m1, :m3)
-  (0..8).each { |i| kb.px(44 + i * 2, 53, :m3) }
-  kb.px(44 + ((f * 7) % 9) * 2, 53, :cy)
+  kb.rect(43, 53, 14, 2, :m2); kb.shade(:m1, :m3)
+  (0..6).each { |i| kb.px(44 + i * 2, 53, :m3) }
+  kb.px(44 + ((f * 5) % 7) * 2, 53, :cy)
   ls << kb.outline
 
   mug = Layer.new
-  mug.rect(86, 47, 6, 8, :wh); mug.shade(:wh, :wh2); mug.rect(87, 47, 4, 1, :cof)
-  mug.rect(92, 49, 2, 1, :wh2); mug.rect(93, 49, 1, 4, :wh2); mug.rect(92, 52, 2, 1, :wh2)
-  mug.rect(88, 50, 2, 2, :t1)
+  mug.rect(77, 48, 5, 7, :wh); mug.shade(:wh, :wh2); mug.rect(78, 48, 3, 1, :cof)
+  mug.rect(82, 50, 1, 1, :wh2); mug.rect(83, 50, 1, 3, :wh2); mug.rect(82, 52, 1, 1, :wh2)
+  mug.rect(78, 51, 2, 2, :t1)
   ls << mug.outline
   st = Layer.new; s = (f / 3) % 2
-  [[87, 44], [88, 43], [87, 42], [88, 41]].each_with_index { |(x, y), i| st.px(x + (i + s) % 2, y - (f % 3 == 0 ? 0 : 1), :steam) }
+  [[78, 45], [79, 44], [78, 43], [79, 42]].each_with_index { |(x, y), i| st.px(x + (i + s) % 2, y - (f % 3 == 0 ? 0 : 1), :steam) }
   ls << st
-
-  pot = Layer.new; pot.rect(95, 47, 8, 8, :t1); pot.rect(94, 47, 10, 2, :t1); ls << pot.shade(:t1, :t2).outline
-  leaf = Layer.new; sw = (f / 5) % 2
-  leaf.rrect(93 + sw, 39, 5, 8, :g2, 2); leaf.rrect(99, 37 - sw, 5, 10, :g2, 2); leaf.rrect(96, 42, 4, 5, :g2, 1)
-  ls << leaf.shade(:g1, :g3).outline
 
   body = Layer.new
   body.rrect(17, 37, 26, 25, :o2, 5); body.shade(:o1, :o3)
