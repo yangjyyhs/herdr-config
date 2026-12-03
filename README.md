@@ -57,7 +57,7 @@ only shows a still frame, so moving pictures go in a block. To refill the folder
 New Zealand (Wikimedia Commons), usable with `"props": {"src": "backgrounds/aespa-loop.webp"}`.
 
 
-Or pick **🤖 Agent buddy** at the top of ⚙: a pixel-art buddy (drawn by `mods/jayson-loop/buddy/draw.awk`, built into WebPs by `buddy/make.sh`) that types at its computer or hauls bricks while an AI Agent works, and sleeps or plays PS5 when none do; a caption says how many agents are at work (or when the token limit comes back). Drop more `.webp`/`.gif` into `buddy/work/` or `buddy/idle/` to add scenes.
+Or pick **🤖 Agent buddy** at the top of ⚙: a pixel-art buddy (drawn by `mods/jayson-loop/buddy/draw.awk`, built into WebPs by `buddy/make.sh`) that types at its computer while an AI Agent works and sleeps when none do, on a transparent background so it sits in the sidebar's own colour; a caption says how many agents are at work (or when the token limit comes back). Drop more `.webp`/`.gif` into `buddy/work/` or `buddy/idle/` to add scenes.
 
 ## Stock bar
 

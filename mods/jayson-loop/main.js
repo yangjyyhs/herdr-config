@@ -10,8 +10,8 @@
 // backgrounds/.loop-folder (a symlink).
 //
 // Or "Agent buddy" (config.source "agent"): a pixel-art buddy instead of the folder —
-// buddy/work/* while an AI agent works (typing, carrying bricks), buddy/idle/* otherwise
-// (sleeping, PS5), a new scene every `every` s. buddy/make.sh draws them (draw.awk); any
+// buddy/work/* while an AI agent works (typing), buddy/idle/* otherwise
+// (sleeping), a new scene every `every` s. buddy/make.sh draws them (draw.awk); any
 // .webp/.gif dropped in those folders joins in.
 //
 // No repeats: a shuffled "bag" — every file plays once before any plays again. The bag and
@@ -144,12 +144,12 @@ export default class Loop extends View {
     const caption = mood === "broke" ? `💸 Broke — ${this.backAt() ? `back at ${this.backAt()}` : "back soon-ish"}`
       : mood === "dance" ? `⚒ ${n} AI Agent${n === 1 ? "" : "s"} at work`
       : "💤 No agents — on a break";
-    return div().id("buddy").relative().size_full().overflow_hidden().bg(mood === "dance" ? "#f4ecde" : "#202440").cursor_pointer()
+    return div().id("buddy").relative().size_full().overflow_hidden().bg(t.chrome).cursor_pointer()
       .on_hover((h, cx) => { this.hovered = h; cx.notify(); })
       .tooltip(list.length > 1 ? "Click for another scene" : "")
       .on_click((_e, cx) => { this.bi++; this.bSince = Date.now(); cx.notify(); })
       .when(Boolean(src), (el) => el.child(image(src).size_full()))
-      .child(div().absolute().bottom_0().left_0().right_0().py(4).px(8).bg("#000000a0").text_color("#ffffff")
+      .child(div().absolute().bottom_0().left_0().right_0().py(6).px(8).text_color(t.muted)
         .text_size(11.5).text_center().truncate().child(caption))
       .when(this.hovered, (el) => el.child(gear).child(power));
   }
@@ -246,7 +246,7 @@ export default class Loop extends View {
             .hover((st) => st.text_color(t.foreground))
             .on_click(() => set({ source: s })).child(label)))))
       .when(c.source === "agent", (el) => el
-        .child(div().text_size(12).text_color(t.muted).child("A little buddy that works while your AI Agents work — typing away, hauling bricks — and naps or plays PS5 when none are running."))
+        .child(div().text_size(12).text_color(t.muted).child("A little buddy that works while your AI Agents work — typing away at its computer — and naps when none are running."))
         .child(v_flex().gap(6)
           .child(div().text_size(11.5).text_color(t.dim).child("Seconds per scene"))
           .child(h_flex().gap(8).items_center()

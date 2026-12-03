@@ -116,7 +116,7 @@ MacBook 內建鍵盤沒有 End 鍵：**End = fn + →**。
 |---|---|
 | 點動畫 | 馬上換下一張 |
 | 滑鼠移上去 → ⚙ | 設定：最上面選「🎞 GIFs」或「🤖 Agent buddy」；GIFs 可選資料夾、照秒數或播放次數換；Agent buddy 設每幕幾秒 |
-| Agent buddy | 有 AI Agent 在跑：打電腦、搬磚頭；沒有：睡覺、打 PS5；額度用完：休息畫面 + 「💸 Broke」 |
+| Agent buddy | 有 AI Agent 在跑：打電腦；沒有：睡覺；額度用完：睡覺 + 「💸 Broke」；背景透明，融入側邊欄顏色 |
 | 滑鼠移上去 → ⏻ | 關掉：停止播放、縮成一條細列（🙈 Nothing to see here, boss） |
 | 沒有 AI Agent 在工作 | 停在那一幀、變暗，提示要讓 agent 開工才會跳 |
 | Claude 額度（5h 或 Week）用完 | 顯示 Too bad! 和額度回來的時間 |
