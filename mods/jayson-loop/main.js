@@ -2,7 +2,7 @@
 // a new one every N seconds, each looping meanwhile. Click it to skip to the next one now.
 // Hover shows ⚙: choose another folder (macOS folder picker), back to the default
 // (Gifs/ at the top of the Herdr home), and the seconds per image. Subfolders count too (one level), so
-// Gifs/ plays Aespa, NBA and Window mixed; pick Gifs/NBA for just that one. No images leaves it empty.
+// Gifs/ plays every subfolder (Aespa, NBA, Wonyoung, Window) mixed; pick Gifs/NBA for just that one. No images leaves it empty.
 // Settings are shared state "loop.config" { dir: absolute path | null, every: seconds,
 //   mode: "seconds" | "plays", plays: N } — "plays" switches after an animation played N times
 //   (its length from durations.sh: the sum of its frame durations); still photos keep `every`.
