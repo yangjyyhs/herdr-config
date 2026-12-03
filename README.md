@@ -1,5 +1,7 @@
 # Jayson's Herdr setup
 
+![What it looks like (illustration, sample data)](docs/preview.svg)
+
 My personal layout and mods for the [Herdr](https://herdr.dev) app. This folder is
 `~/.config/herdr-app`; only my own files are tracked (see `.gitignore`), not the ones
 Herdr writes or ships itself.

@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 760" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#d4d4d8">
+<title>Jayson's Herdr setup (illustration with sample data)</title>
+<defs>
+<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#312e81"/><stop offset=".6" stop-color="#be185d"/><stop offset="1" stop-color="#fb923c"/></linearGradient>
+<clipPath id="win"><rect width="1440" height="760" rx="14"/></clipPath>
+</defs>
+<g clip-path="url(#win)">
+<rect width="1440" height="760" fill="#131416"/>
+<path d="M210.5 0V760M390.5 0V722M390 44.5H1440M210 44.5H390M210 722.5H1440M0 210.5H210" stroke="#2a2c31" fill="none"/>
+<!-- sidebar -->
+<circle cx="22" cy="22" r="6" fill="#ff5f57"/><circle cx="42" cy="22" r="6" fill="#febc2e"/><circle cx="62" cy="22" r="6" fill="#28c840"/>
+<text x="90" y="27" font-weight="600" fill="#fff">Herdr</text>
+<g fill="#85878e" font-size="12"><text x="16" y="66">Spaces</text><text x="16" y="236">Agents</text><text x="16" y="330">Idle 2</text></g>
+<text x="16" y="92">▾ Work</text><text x="16" y="152">▾ Personal</text>
+<rect x="34" y="104" width="18" height="18" rx="5" fill="#14b8a6"/><text x="60" y="118">web-app</text>
+<rect x="34" y="164" width="18" height="18" rx="5" fill="#8b5cf6"/><text x="60" y="178">my-project</text>
+<text x="66" y="236" font-size="12" fill="#93c5fd">3 M  1 Sub</text>
+<text x="16" y="262" font-size="12" fill="#facc15">Working 1</text>
+<rect x="8" y="270" width="194" height="40" rx="8" fill="#26282d"/>
+<text x="20" y="286" font-size="10" fill="#fb923c">Opus · auto</text><text x="20" y="302" fill="#fff">Build login page</text><circle cx="186" cy="290" r="5" fill="#facc15"/>
+<g fill="#9b9da5"><text x="20" y="356">Write the docs</text><text x="20" y="384">Fix tests</text></g>
+<g fill="none" stroke="#6b6d74"><circle cx="186" cy="352" r="4"/><circle cx="186" cy="380" r="4"/></g>
+<!-- GIF loop -->
+<rect y="440" width="210" height="230" fill="url(#sky)"/><circle cx="105" cy="560" r="36" fill="#fde68a"/>
+<path d="M0 600L50 560L95 600L150 550L210 605V670H0Z" fill="#1e1b4b"/>
+<text x="105" y="640" text-anchor="middle" font-weight="600" fill="#fff">Your GIFs dance here</text>
+<text x="105" y="658" text-anchor="middle" font-size="11" fill="#ddd6fe">while an AI Agent works</text>
+<text x="16" y="704" fill="#9b9da5">⚙ Settings</text>
+<!-- files -->
+<rect x="218" y="10" width="46" height="25" rx="6" fill="#26282d"/><text x="227" y="27" fill="#fff">Files</text>
+<g fill="#85878e"><text x="274" y="27">Source</text><text x="330" y="27">History</text></g>
+<g><text x="226" y="76">▸ public</text><text x="226" y="104">▾ src</text><text x="246" y="132">login.tsx</text><text x="246" y="160">app.tsx</text><text x="226" y="188">▸ tests</text><text x="240" y="216">package.json</text><text x="240" y="244">README.md</text></g>
+<!-- tabs and stocks -->
+<rect x="400" y="9" width="120" height="27" rx="7" fill="#1b2430" stroke="#4b9fd5"/><text x="414" y="27" fill="#fff">1  Claude</text><circle cx="504" cy="22" r="4" fill="#facc15"/>
+<text x="540" y="27" fill="#85878e">2  Terminal</text>
+<g font-family="ui-monospace, Menlo, Consolas, monospace" font-size="12">
+<rect x="788" y="9" width="294" height="27" rx="6" fill="#1d1f23" stroke="#3a3c42"/><rect x="794" y="14" width="3" height="17" fill="#5b7fa6"/>
+<text x="803" y="27" fill="#fff" font-weight="700">US</text><text x="828" y="27">S&amp;P 500 7,401 <tspan fill="#4ade80">▲12.4</tspan></text><text x="980" y="27">AAPL <tspan fill="#f87171">▼0.42%</tspan></text>
+<rect x="1092" y="9" width="280" height="27" rx="6" fill="#1d1f23" stroke="#3a3c42"/><rect x="1098" y="14" width="3" height="17" fill="#4f8a8b"/>
+<text x="1107" y="27" fill="#fff" font-weight="700">TW</text><text x="1132" y="27">TAIEX 41,831 <tspan fill="#4ade80">▲579</tspan></text><text x="1272" y="27">2330 <tspan fill="#4ade80">▲0.22%</tspan></text>
+</g>
+<text x="1386" y="27" fill="#9b9da5">↻</text><text x="1412" y="27" fill="#9b9da5">+</text>
+<!-- pane -->
+<rect x="399" y="53" width="1032" height="660" rx="9" fill="#17181b" stroke="#4b9fd5" stroke-width="2"/>
+<path d="M400 86.5H1430" stroke="#2a2c31"/><text x="416" y="75" fill="#fff" font-weight="600">Claude Code</text><circle cx="1412" cy="70" r="5" fill="#facc15"/>
+<g font-family="ui-monospace, Menlo, Consolas, monospace" font-size="14">
+<rect x="416" y="106" width="998" height="28" fill="#2b2d32"/><text x="428" y="125" fill="#fff">❯ Add a login page</text>
+<text x="428" y="166">● I'll add the form and connect it to the app.</text>
+<text x="428" y="202" fill="#9b9da5">● Update src/login.tsx</text>
+<rect x="448" y="216" width="940" height="26" fill="#3f1518"/><text x="460" y="234" fill="#fca5a5">12 -  return null;</text>
+<rect x="448" y="242" width="940" height="26" fill="#12351f"/><text x="460" y="260" fill="#86efac">12 +  return &lt;LoginForm onSubmit={signIn} /&gt;;</text>
+<text x="428" y="306" fill="#fb923c">✻ Working…</text>
+<path d="M416 628.5H1414M416 668.5H1414" stroke="#4a4c52"/><text x="428" y="653">❯</text>
+<text x="428" y="694" font-size="12" fill="#9b9da5"><tspan fill="#fb923c">◆</tspan> Opus   5h <tspan fill="#4ade80">32%</tspan>   Week <tspan fill="#4ade80">18%</tspan></text>
+</g>
+<!-- status bar -->
+<g font-size="12"><text x="226" y="746" fill="#85878e">This computer</text><text x="400" y="746"><tspan fill="#fb923c">◆</tspan> Claude Usage</text>
+<text x="530" y="746" fill="#fff">web-app</text><text x="588" y="746" fill="#85878e">main</text><text x="640" y="746" fill="#4ade80">✓ no pull</text><text x="714" y="746" fill="#f87171">● 3 to commit</text><text x="812" y="746" fill="#60a5fa">↑ 1 to push</text>
+<text x="1250" y="746" fill="#9b9da5">CPU <tspan fill="#4ade80">8%</tspan>   MEM <tspan fill="#facc15">64%</tspan>   GPU <tspan fill="#4ade80">18%</tspan></text></g>
+</g>
+</svg>
