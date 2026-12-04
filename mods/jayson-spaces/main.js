@@ -139,7 +139,6 @@ export default class Spaces extends View {
       }
     });
     this.overFolder = null;
-    this.lastIn = {}; // folder id (or "__loose") -> the space last active in it
     // First run: start with one folder.
     if (shared(FOLDERS) == null) setShared(FOLDERS, { list: [{ id: "f-jayson", name: "Jayson_workSpace", path: jaysonPath() }], of: {} });
     // Jayson_workSpace knows its path: spaces opened under it land in it.
@@ -182,9 +181,6 @@ export default class Spaces extends View {
       else if (now - pf.at > 10000) this.pendingFolder = null;
     }
     autoPlace(sp, panes());
-    // The space last used in each folder (未分類 too), for Cmd-Shift-P.
-    const act = sp.find((s) => s.active);
-    if (act) { const d = folderData(); this.lastIn[d.list.some((f) => f.id === d.of[act.id]) ? d.of[act.id] : "__loose"] = act.id; }
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
     const due = this.due(now, sp, panes());
     if (due.size) this.refreshGit(due, cx);
@@ -498,27 +494,19 @@ export default class Spaces extends View {
     run("space.select", { id: ids[j] });
   }
 
-  // Cmd-Shift-P (keys.json: jayson-spaces.folderprev): to the folder above the one you are
-  // in, from 未分類 up through the folders, then round to 未分類 again. Empty folders are
-  // skipped; it lands on the space you last used there, else the folder's first.
+  // Cmd-Shift-P (keys.json: jayson-spaces.folderprev): moves the space you are on into the
+  // folder above its own. From 未分類 it goes into the last folder, then each press one folder
+  // up, stopping at the first. The space stays selected and its new folder opens.
   folderStep(dir) {
-    const d = folderData();
-    const known = new Set(d.list.map((f) => f.id));
-    const groups = [...d.list.map((f) => f.id), "__loose"];
-    const ids = this.navIds();
-    const of = (id) => (known.has(d.of[id]) ? d.of[id] : "__loose");
-    const members = (g) => ids.filter((id) => of(id) === g);
     const cur = spaces().find((s) => s.active);
-    let i = groups.indexOf(cur ? of(cur.id) : "__loose");
-    for (let n = 0; n < groups.length - 1; n++) {
-      i = (i + dir + groups.length) % groups.length;
-      const m = members(groups[i]);
-      if (!m.length) continue;
-      const to = m.includes(this.lastIn[groups[i]]) ? this.lastIn[groups[i]] : m[0];
-      if (this.closedFolders.delete(groups[i])) localStorage.setItem("folders.closed", JSON.stringify([...this.closedFolders]));
-      run("space.select", { id: to });
-      return;
-    }
+    if (!cur) return;
+    const d = folderData();
+    const groups = [...d.list.map((f) => f.id), "__loose"];
+    const at = groups.includes(d.of[cur.id]) ? d.of[cur.id] : "__loose";
+    const j = groups.indexOf(at) + dir;
+    if (j < 0 || j >= groups.length) return;
+    assignFolder(cur.id, groups[j] === "__loose" ? null : groups[j]);
+    if (this.closedFolders.delete(groups[j])) localStorage.setItem("folders.closed", JSON.stringify([...this.closedFolders]));
   }
 
   // Cmd-Shift-← / Cmd-Shift-→: the active space's tabs (1, 2, 3, …). Past the last tab, a new one.
