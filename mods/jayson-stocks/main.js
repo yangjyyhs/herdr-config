@@ -34,6 +34,8 @@ const DEFAULT_ITEMS = [{ key: "us:.SPX", pinned: true }, { key: "tw:T00", pinned
 const UP = "#4ade80", DOWN = "#f87171";
 const ROW = 26;           // ticker line height
 const SLIDE = 350;        // ms for one slide up
+const MIN_SCALE = 0.72;   // the smallest the markets scale to before the pinned items fold away
+const BUTTONS = 76;       // the bar's ↻ and + buttons, their gaps and its right padding
 const STALE_SHOWN = 15;   // s: a ticker item older than this is refetched when it shows
 const CLOSED_EVERY = 300; // s: at most this often while the market is closed
 const TW_GAP = 2000;      // ms between Taiwan calls
@@ -222,15 +224,16 @@ export default class Stocks extends View {
 
   // Terminal-style market label: dark frame, white mono text, a coloured line on the left.
   label(t, m) {
-    return h_flex().flex_none().h(18).pr(6).gap(5).items_center().rounded(3).border_1().border_color(t.input).bg(t.background)
+    const s = this.s ?? 1;
+    return h_flex().flex_none().h(18 * s).pr(6 * s).gap(5 * s).items_center().rounded(3).border_1().border_color(t.input).bg(t.background)
       .child(div().w(2).h_full().bg(MARKETS[m].line))
-      .child(div().font_family(MONO).text_size(11).font_bold().text_color("#ffffff").child(MARKETS[m].label));
+      .child(div().font_family(MONO).text_size(11 * s).font_bold().text_color("#ffffff").child(MARKETS[m].label));
   }
 
   // An item: an index shows the points it moved; a stock its price and percent.
   item(t, key, q) {
     const name = nameOf(config().items.find((i) => i.key === key) ?? { key }, q);
-    const row = h_flex().flex_none().gap(5).items_center().child(this.seg(name, t.foreground, true));
+    const row = h_flex().flex_none().gap(5 * (this.s ?? 1)).items_center().child(this.seg(name, t.foreground, true));
     if (!q) return row.child(this.seg("–", t.dim));
     const col = tint(t, q.change);
     // An index: its level, then the points it moved.
@@ -239,23 +242,26 @@ export default class Stocks extends View {
       .child(this.seg(`${arrow(q.change)}${fmt(Math.abs(q.pct))}%`, col, true));
   }
 
-  // One line tall: the shown item, and below it the next one that slides up.
   // One line tall. Inside, every item stacked in a column (and the first again at the
   // end, to wrap), moved up one line per slide. Each line's width is measured; the
   // ticker takes the width of the one it shows and eases to the next one's as it slides,
   // so there's never blank space after it.
   ticker(t, m, keys, quotes) {
     const k = this.tk[m];
+    const row = ROW * (this.s ?? 1);
     const shown = k.pos % keys.length;
     const list = keys.length > 1 ? [...keys, keys[0]] : keys;
     const widths = (this.widths ??= { us: {}, tw: {} })[m];
     const target = widths[keys[(shown + (k.moving ? 1 : 0)) % keys.length]];
+    // For fitting the bar: the width it takes now, and the widest it gets.
+    (this.tkNow ??= {})[m] = target ?? 0;
+    (this.tkMax ??= {})[m] = Math.max(0, ...keys.map((key) => widths[key] ?? 0));
     const zoom = settings()?.zoom || 1;
-    return div().id(`tk-${m}`).h(ROW).flex_none().overflow_hidden()
+    return div().id(`tk-${m}`).h(row).flex_none().overflow_hidden()
       .when(target > 0, (el) => el.w(target).transition("width", { duration: SLIDE, easing: "ease-in-out" }))
       .child(v_flex().id(`tk-${m}-${k.lap}`).relative().items_start()
-        .top(-(shown + (k.moving ? 1 : 0)) * ROW).transition("top", { duration: SLIDE, easing: "ease-in-out" })
-        .children(list.map((key, i) => h_flex().id(`tkw-${m}-${i}`).flex_none().h(ROW).items_center()
+        .top(-(shown + (k.moving ? 1 : 0)) * row).transition("top", { duration: SLIDE, easing: "ease-in-out" })
+        .children(list.map((key, i) => h_flex().id(`tkw-${m}-${i}`).flex_none().h(row).items_center()
           .on_size_change((size, cx) => {
             const w = Math.ceil(size.width / zoom);
             if (i < keys.length && Math.abs((widths[key] ?? 0) - w) > 0.5) { widths[key] = w; cx.notify(); }
@@ -263,10 +269,33 @@ export default class Stocks extends View {
           .child(this.item(t, key, quotes[key])))));
   }
 
+  // Fit the bar's width: as the window narrows, the markets scale down (text and spacing,
+  // to MIN_SCALE); narrower still, the pinned items fold away and each market keeps just its
+  // ticker. Measured with each ticker at its widest, so the size doesn't jump as it slides.
+  fit(cx) {
+    const room = (this.avail ?? 0) - BUTTONS;
+    if (!(room > 0) || !(this.natural > 0)) return;
+    const s = this.s ?? 1;
+    const slack = ["us", "tw"].reduce((a, m) => a + Math.max(0, (this.tkMax?.[m] ?? 0) - (this.tkNow?.[m] ?? 0)), 0);
+    const base = (this.natural + slack) / s; // the markets' width at full size, in this mode
+    if (!this.compact) this.fullBase = base;
+    const compact = this.compact ? !(this.fullBase && this.fullBase * MIN_SCALE <= room - 8) : base * MIN_SCALE > room;
+    if (compact !== Boolean(this.compact)) { this.compact = compact; this.s = 1; this.solo = false; cx.notify(); return; } // measure again
+    // Folded and still too wide: just one market (Taiwan), until both fit again.
+    if (compact) {
+      if (!this.solo) this.twoBase = base;
+      const solo = this.solo ? !(this.twoBase * MIN_SCALE <= room - 8) : base * MIN_SCALE > room;
+      if (solo !== Boolean(this.solo)) { this.solo = solo; this.s = 1; cx.notify(); return; }
+    }
+    const next = Math.max(MIN_SCALE, Math.min(1, room / base));
+    if (Math.abs(next - s) > 0.015) { this.s = next; cx.notify(); }
+  }
+
   render() {
     const t = theme();
     if (props()?.config) return this.renderConfig(t);
     const c = config();
+    const s = this.s ?? 1;
     const quotes = shared(QUOTES)?.quotes ?? {};
     const open = () => openOverlay({ mod: "jayson-stocks", kind: "dialog", width: 560, height: 660, props: { config: true } });
     const stop = (_e, cx) => cx.stop_propagation();
@@ -274,25 +303,31 @@ export default class Stocks extends View {
     const ago = newest ? Math.round((Date.now() - newest) / 1000) : null;
     const when = ago == null ? "Loading quotes…" : ago < 60 ? `Updated ${ago} s ago` : `Updated ${Math.round(ago / 60)} min ago`;
     const group = (m) => {
-      const pinned = c.items.filter((i) => i.pinned && market(i.key) === m).map((i) => i.key);
-      const keys = this.tickerKeys(m, c);
+      const pinned = this.compact ? [] : c.items.filter((i) => i.pinned && market(i.key) === m).map((i) => i.key);
+      let keys = this.tickerKeys(m, c);
+      // Folded: the pinned ones join the ticker, so nothing is lost.
+      if (this.compact) keys = [...c.items.filter((i) => i.pinned && market(i.key) === m).map((i) => i.key).filter((k) => !keys.includes(k)), ...keys];
       if (!pinned.length && !keys.length) return null;
-      return h_flex().id(`grp-${m}`).flex_none().h(28).pl(5).pr(10).gap(10).items_center().rounded(6)
-        .bg(t.raised).border_1().border_color(t.input).shadow_xs().text_size(12.5).cursor_pointer()
-        .hover((s) => s.bg(t.hover).border_color(t.accent))
+      return h_flex().id(`grp-${m}`).flex_none().h(28 * s).pl(5 * s).pr(10 * s).gap(10 * s).items_center().rounded(6)
+        .bg(t.raised).border_1().border_color(t.input).shadow_xs().text_size(12.5 * s).cursor_pointer()
+        .hover((st) => st.bg(t.hover).border_color(t.accent))
         .on_mouse_down("left", stop)
         .tooltip(`${MARKETS[m].title} · ${isOpen(m) ? "open" : "closed"} · ${when} · click for settings`)
         .on_click(open)
         .child(this.label(t, m))
         .children(pinned.map((key) => this.item(t, key, quotes[key])))
-        .when(pinned.length > 0 && keys.length > 0, (el) => el.child(div().w(1).h(14).bg(t.border)))
+        .when(pinned.length > 0 && keys.length > 0, (el) => el.child(div().w(1).h(14 * s).bg(t.border)))
         .when(keys.length > 0, (el) => el.child(this.ticker(t, m, keys, quotes)));
     };
     const iconBtn = (id, label, tip, action, size = 16) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6)
-      .text_size(size).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .text_size(size).text_color(t.dim).cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop).tooltip(tip).on_click(action).child(label);
-    return h_flex().size_full().items_center().justify_end().gap(6).pr(8)
-      .children(["us", "tw"].map(group).filter(Boolean))
+    const zoom = settings()?.zoom || 1;
+    return h_flex().id("stocks-bar").size_full().overflow_hidden().items_center().justify_end().gap(6).pr(8)
+      .on_size_change((size, cx) => { const w = size.width / zoom; if (Math.abs((this.avail ?? 0) - w) > 0.5) { this.avail = w; this.fit(cx); } })
+      .child(h_flex().id("stocks-markets").flex_none().items_center().gap(6 * s)
+        .on_size_change((size, cx) => { const w = size.width / zoom; if (Math.abs((this.natural ?? 0) - w) > 0.5) { this.natural = w; this.fit(cx); } })
+        .children((this.solo ? ["tw"] : ["us", "tw"]).map(group).filter(Boolean)))
       .child(iconBtn("stocks-refresh", "↻", `Refresh now · ${when}`, (_e, cx) => { this.force = true; this.lastTw = 0; this.fetchDue(cx); }, 15))
       // The + menu (new terminal, agents, worktree…), here at the right end of the bar.
       .child(iconBtn("stocks-new-tab", "+", "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })));

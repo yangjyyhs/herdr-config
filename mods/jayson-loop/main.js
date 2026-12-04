@@ -31,6 +31,7 @@ const STILLS = "backgrounds/.loop-still"; // the paused picture (first frame), r
 const BLOCK = "aespa-loop"; // the layout block this sits in (resized when turned off / on)
 const BAR = 30;
 const CAPTION = 26; // the Agent buddy's caption line under its picture
+const PIC = 240 / 432; // the buddy pictures' height / width (432x240, cut off at the feet)
 function findNode(node, id) {
   if (node?.id === id) return node;
   for (const c of node?.children ?? []) { const f = findNode(c, id); if (f) return f; }
@@ -146,7 +147,7 @@ export default class Loop extends View {
     const caption = mood === "broke" ? `💸 Broke — ${this.backAt() ? `back at ${this.backAt()}` : "back soon-ish"}`
       : mood === "dance" ? `⚒ ${n} AI Agent${n === 1 ? "" : "s"} at work`
       : "💤 No agents — on a break";
-    // The picture (72x52, cut off at the feet) stands on the caption: full width, its height
+    // The picture (432x240, cut off at the feet) stands on the caption: full width, its height
     // from that, at the bottom of the block.
     const w = this.bw ?? 0;
     return v_flex().id("buddy").relative().size_full().overflow_hidden().bg(t.chrome).cursor_pointer().justify_end()
@@ -154,12 +155,12 @@ export default class Loop extends View {
         if (Math.abs((this.bw ?? 0) - bw) > 0.5 || Math.abs((this.bh ?? 0) - bh) > 0.5) { this.bw = bw; this.bh = bh; cx.notify(); }
         // The block fits the buddy: just the picture and its caption, so no empty space above
         // it covers the agents list (the GIFs keep their own height, config.height).
-        const fit = Math.ceil(bw * 52 / 72) + CAPTION;
+        const fit = Math.ceil(bw * PIC) + CAPTION;
         if (!c.off && bw > 0 && Math.abs(bh - fit) > 2) run("layout.resize", { id: BLOCK, px: fit }); })
       .on_hover((h, cx) => { this.hovered = h; cx.notify(); })
       .when(list.length > 1, (el) => el.tooltip("Click for another scene"))
       .on_click((_e, cx) => { this.bi++; this.bSince = Date.now(); cx.notify(); })
-      .when(Boolean(src) && w > 0, (el) => el.child(image(src).w(w).h(w * 52 / 72).flex_none()))
+      .when(Boolean(src) && w > 0, (el) => el.child(image(src).w(w).h(w * PIC).flex_none()))
       .child(div().flex_none().w_full().pb(6).pt(2).px(8).text_color(t.muted)
         .text_size(11.5).text_center().truncate().child(caption))
       .when(this.hovered, (el) => el.child(gear).child(power));
@@ -339,10 +340,8 @@ export default class Loop extends View {
           .tooltip("Coast is clear?").on_click(() => this.setOn(true)).child("👀 Peek"));
     }
     const mood = this.mood();
-    // Agent buddy: the buttons sit just above the buddy's scene (the picture stands on a
-    // ~24 px caption; its drawing starts ~11/52 of the way down), not in the far corner.
-    const imgH = (this.bw ?? 0) * 52 / 72;
-    const cornerTop = c.source === "agent" && this.bh ? Math.max(6, this.bh - 24 - imgH + imgH * 11 / 52 - 30) : 6;
+    // (Agent buddy: the block is just the buddy's picture and caption, so the corner is right above it.)
+    const cornerTop = 6;
     const corner = (id, label, tip, action, right) => div().id(id).absolute().top(cornerTop).right(right).size(24).rounded(6).flex().items_center().justify_center()
       .bg("#000000aa").text_color("#ffffff").text_size(13).cursor_pointer().hover((s) => s.bg("#000000dd"))
       .tooltip(tip)
