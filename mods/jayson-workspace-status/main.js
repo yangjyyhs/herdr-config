@@ -372,25 +372,6 @@ export default class WorkspaceStatus extends View {
     });
   }
 
-  // Free memory: macOS's `purge` (drops the file cache), behind the admin password dialog.
-  purge(cx) {
-    if (this.purging) return;
-    this.purging = true; this.purgeMsg = null;
-    const before = this.sysFull?.mem_used;
-    cx.notify();
-    cx.spawn(async (cx) => {
-      let ok = false;
-      try { ok = (await exec("/usr/bin/osascript", ["-e", 'do shell script "/usr/sbin/purge" with administrator privileges'], { timeout: 120000 })).code === 0; } catch {}
-      let freed = "";
-      if (ok) {
-        try { const s = await readSys(true); this.sysFull = s; this.sysAt = Date.now(); if (before && s.mem_used != null) freed = ` · 少了 ${gb(Math.max(0, before - s.mem_used))}`; } catch {}
-      }
-      this.purging = false;
-      this.purgeMsg = ok ? `已釋放記憶體${freed}` : "沒有釋放（取消了或密碼不對）";
-      cx.notify();
-    });
-  }
-
   // ── System details dialog ────────────────────────────────────
   renderSys(t) {
     const s = this.sysFull;
@@ -416,12 +397,12 @@ export default class WorkspaceStatus extends View {
     const quitBtn = (id, p) => {
       if (!p.pid || p.uid !== s.uid || NO_QUIT.has(p.name)) return div().w(64).flex_none();
       const st = this.quitting?.[p.pid];
-      const label = st === "sent" ? "結束中…" : st === "force" ? "強制結束" : st === "sure" ? "確定？" : "結束";
+      const label = st === "sent" ? "Quitting…" : st === "force" ? "Force quit" : st === "sure" ? "Sure?" : "Quit";
       const red = st === "force" || st === "sure";
       return div().id(`${id}-quit`).w(64).h(20).flex_none().flex().items_center().justify_center().rounded(5).text_size(11)
         .bg(st === "sure" ? t.blocked : t.raised).text_color(st === "sure" ? t.solid_foreground : red ? t.blocked : t.muted)
         .cursor_pointer().hover((x) => x.opacity(0.85))
-        .tooltip(st === "force" ? `${p.name} 沒有回應，強制結束（未存的東西會不見）` : `結束 ${p.name}（pid ${p.pid}）`)
+        .tooltip(st === "force" ? `${p.name} didn't quit. Force quit it (unsaved work is lost)` : `Quit ${p.name} (pid ${p.pid})`)
         .on_click((_e, cx) => this.quitProc(p, cx))
         .child(label);
     };
@@ -456,9 +437,8 @@ export default class WorkspaceStatus extends View {
           s.gpu_mem ? kv("GPU memory in use", mb(Number(s.gpu_mem))) : null,
         ])))
       .child(h_flex().pt(8).gap(8).items_center().text_size(11.5).text_color(t.dim)
-        .child(div().flex_1().min_w(0).truncate().child(this.purgeMsg ?? (this.sysAt ? `Updated ${new Date(this.sysAt).toLocaleTimeString()} · refreshes every ${SYS_DETAIL_POLL / 1000}s` : "")))
-        .child(btn("sys-purge", this.purging ? "釋放中…" : "釋放記憶體", (_e, cx) => this.purge(cx)).tooltip("清掉系統的檔案快取（sudo purge，會問管理員密碼）。效果通常不大，系統之後會再慢慢用回來"))
-        .child(btn("sys-activity", "活動監視器", () => exec("open", ["-a", "Activity Monitor"]).catch(() => {}))));
+        .child(div().flex_1().min_w(0).truncate().child(this.sysAt ? `Updated ${new Date(this.sysAt).toLocaleTimeString()} · refreshes every ${SYS_DETAIL_POLL / 1000}s` : ""))
+        .child(btn("sys-activity", "Activity Monitor", () => exec("open", ["-a", "Activity Monitor"]).catch(() => {}))));
   }
 
   // ── Ticker settings popup ────────────────────────────────────
