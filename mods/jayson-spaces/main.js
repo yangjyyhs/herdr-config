@@ -134,7 +134,7 @@ export default class Spaces extends View {
         if (c === "next" || c === "prev") this.step(c === "next" ? 1 : -1);
         else if (c === "tabnext" || c === "tabprev") this.tabStep(c === "tabnext" ? 1 : -1);
         else if (c === "closetab") this.closeTab();
-        else if (c === "folderprev") this.folderStep(-1);
+        else if (c === "folderprev" || c === "foldernext") this.folderStep(c === "foldernext" ? 1 : -1);
         cx.notify();
       }
     });
@@ -494,9 +494,9 @@ export default class Spaces extends View {
     run("space.select", { id: ids[j] });
   }
 
-  // Cmd-Shift-P (keys.json: jayson-spaces.folderprev): moves the space you are on into the
-  // folder above its own. From 未分類 it goes into the last folder, then each press one folder
-  // up, stopping at the first. The space stays selected and its new folder opens.
+  // Cmd-Shift-PageUp / PageDown (keys.json: jayson-spaces.folderprev / .foldernext): moves the space you are on into the
+  // folder above (below) its own. From 未分類 PageUp goes into the last folder, then each press one folder
+  // up, stopping at the first; PageDown walks back down to 未分類. The space stays selected and its new folder opens.
   folderStep(dir) {
     const cur = spaces().find((s) => s.active);
     if (!cur) return;

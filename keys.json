@@ -22,7 +22,7 @@
     "cmd-shift-l": "layout.switch",
     "cmd-n": "space.new",
     "cmd-p": "mod.open:picker",
-    "cmd-shift-p": "jayson-spaces.folderprev",
+    "cmd-shift-p": "app.palette",
     "cmd-,": "app.settings",
     "cmd-shift-d": "pane.split:down",
     "cmd-shift-w": "pane.close",
@@ -65,7 +65,9 @@
     "ctrl-9": "space.select:9",
     "cmd-shift-\\": "pane.split:right",
     "cmd-alt-\\": "jayson-tabs.unsplit",
-    "cmd-shift-end": "jayson-tabs.unsplit_all"
+    "cmd-shift-end": "jayson-tabs.unsplit_all",
+    "cmd-shift-pageup": "jayson-spaces.folderprev",
+    "cmd-shift-pagedown": "jayson-spaces.foldernext"
   },
   "mod:jayson-editor": {
     "cmd-s": "jayson-editor.save",

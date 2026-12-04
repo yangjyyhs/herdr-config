@@ -37,7 +37,7 @@ MacBook 內建鍵盤沒有 End 鍵：**End = fn + →**。
 |---|---|
 | ⌘N / ⌘+ / ⌘⇧= | 新 Space |
 | ⌘⇧ ↑ / ↓ | 上一個 / 下一個 Space（照側邊欄順序：資料夾，再來是未分類） |
-| ⌘⇧P | 把目前的 Space 往上移一個資料夾：未分類 → 最後一個資料夾（例如 Personal）→ 再上一個（Titansoft），到最上面就停 |
+| ⌘⇧ PageUp / PageDown（fn+⌘⇧↑ / ↓） | 把目前的 Space 往上 / 往下移一個資料夾：未分類 ⇄ Personal ⇄ Titansoft，到頭就停 |
 | ⌘⌥ [ / ] | 上一個 / 下一個 Space（Herdr 原本的順序） |
 | ⌃1 … ⌃9 | 跳到第 1–9 個 Space |
 | ⇧F2 | 重新命名 Space |
@@ -84,6 +84,7 @@ MacBook 內建鍵盤沒有 End 鍵：**End = fn + →**。
 | ⌘B | 開關側邊欄 |
 | ⌘⇧L | 切換 layout（jayson / main / World of Codecraft …） |
 | ⌘P | 快速選擇器 |
+| ⌘⇧P | 指令面板 |
 | ⌘, | 設定 |
 | ⌘/ 或 ⌘⇧/ | 說明 |
 | ⌘= / ⌘- / ⌘0 | 放大 / 縮小 / 還原大小 |
