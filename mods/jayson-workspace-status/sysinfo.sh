@@ -56,6 +56,8 @@ printf 'pressure\t%s\n' "$(sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/
 memory_pressure -Q 2>/dev/null | awk -F': ' '/free percentage/ { sub(/%/, "", $2); printf "mem_free_pct\t%s\n", $2 }'
 # "total = 3072.00M  used = 1868.19M  free = 1203.81M  (encrypted)"
 sysctl -n vm.swapusage | awk '{ printf "swap\t%s\t%s\n", $3, $6 }'
-# Top processes: %CPU, RSS (KB), name (-c: the executable name only).
-ps -Acro pcpu=,rss=,comm= | head -5 | awk '{ c = $1; r = $2; $1 = ""; $2 = ""; sub(/^ +/, ""); printf "top_cpu\t%s\t%s\t%s\n", c, r, $0 }'
-ps -Acmo pcpu=,rss=,comm= | head -5 | awk '{ c = $1; r = $2; $1 = ""; $2 = ""; sub(/^ +/, ""); printf "top_mem\t%s\t%s\t%s\n", c, r, $0 }'
+# Top processes: %CPU, RSS (KB), pid, owner's uid, name (-c: the executable name only).
+# The details dialog offers Quit only on the person's own processes (uid below).
+printf 'uid\t%s\n' "$(id -u)"
+ps -Acro pcpu=,rss=,pid=,uid=,comm= | head -5 | awk '{ c = $1; r = $2; p = $3; u = $4; $1 = $2 = $3 = $4 = ""; sub(/^ +/, ""); printf "top_cpu\t%s\t%s\t%s\t%s\t%s\n", c, r, p, u, $0 }'
+ps -Acmo pcpu=,rss=,pid=,uid=,comm= | head -5 | awk '{ c = $1; r = $2; p = $3; u = $4; $1 = $2 = $3 = $4 = ""; sub(/^ +/, ""); printf "top_mem\t%s\t%s\t%s\t%s\t%s\n", c, r, p, u, $0 }'

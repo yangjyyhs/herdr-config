@@ -63,12 +63,15 @@ function parseStatus(out) {
 
 // ── System stats (./sysinfo.sh: "key<TAB>value" lines) ──────────
 const SYS_POLL = 5000, SYS_DETAIL_POLL = 3000;
+// Processes the details dialog never offers to quit: quitting them logs you out, stops
+// Herdr and its terminals, or isn't the person's to quit.
+const NO_QUIT = new Set(["loginwindow", "WindowServer", "kernel_task", "launchd", "Herdr", "herdr-app", "herdr-core", "hc"]);
 function parseSys(out) {
   const s = { top_cpu: [], top_mem: [] };
   for (const line of out.split("\n")) {
     const [k, ...v] = line.split("\t");
     if (!k || !v.length) continue;
-    if (k === "top_cpu" || k === "top_mem") s[k].push({ cpu: Number(v[0]), rss: Number(v[1]) * 1024, name: v.slice(2).join("\t") });
+    if (k === "top_cpu" || k === "top_mem") s[k].push({ cpu: Number(v[0]), rss: Number(v[1]) * 1024, pid: Number(v[2]), uid: v[3], name: v.slice(4).join("\t") });
     else if (k === "swap") s.swap = { total: v[0], used: v[1] };
     else s[k] = v.length === 1 ? v[0] : v;
   }
@@ -344,10 +347,48 @@ export default class WorkspaceStatus extends View {
     return chip(t, h_flex().id("sys-stats")).gap(10).cursor_pointer()
       .hover((x) => x.bg(t.hover))
       .tooltip(s ? `Memory ${gb(s.mem_used)} of ${gb(s.mem_total)} · click for details` : "Click for system details")
-      .on_click(() => openOverlay({ mod: "jayson-workspace-status", kind: "dialog", width: 560, height: 600, props: { sysinfo: true } }))
+      .on_click(() => openOverlay({ mod: "jayson-workspace-status", kind: "dialog", width: 560, height: 700, props: { sysinfo: true } }))
       .child(stat("CPU", s?.cpu ?? null))
       .child(stat("MEM", s?.mem ?? null))
       .child(stat("GPU", s?.gpu ?? null));
+  }
+
+  quitProc(p, cx) {
+    this.quitting ??= {};
+    const st = this.quitting[p.pid];
+    if (st === "sent") return;
+    if (st === "force") { this.quitting[p.pid] = "sure"; cx.notify(); return; }
+    const sig = st === "sure" ? "-KILL" : "-TERM";
+    this.quitting[p.pid] = "sent";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try { await exec("/bin/kill", [sig, String(p.pid)], { timeout: 3000 }); } catch {}
+      await cx.sleep(1500);
+      let alive = false;
+      try { alive = (await exec("/bin/kill", ["-0", String(p.pid)], { timeout: 3000 })).code === 0; } catch {}
+      if (alive) this.quitting[p.pid] = "force"; else delete this.quitting[p.pid];
+      this.pollSys(cx, true);
+      cx.notify();
+    });
+  }
+
+  // Free memory: macOS's `purge` (drops the file cache), behind the admin password dialog.
+  purge(cx) {
+    if (this.purging) return;
+    this.purging = true; this.purgeMsg = null;
+    const before = this.sysFull?.mem_used;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let ok = false;
+      try { ok = (await exec("/usr/bin/osascript", ["-e", 'do shell script "/usr/sbin/purge" with administrator privileges'], { timeout: 120000 })).code === 0; } catch {}
+      let freed = "";
+      if (ok) {
+        try { const s = await readSys(true); this.sysFull = s; this.sysAt = Date.now(); if (before && s.mem_used != null) freed = ` · 少了 ${gb(Math.max(0, before - s.mem_used))}`; } catch {}
+      }
+      this.purging = false;
+      this.purgeMsg = ok ? `已釋放記憶體${freed}` : "沒有釋放（取消了或密碼不對）";
+      cx.notify();
+    });
   }
 
   // ── System details dialog ────────────────────────────────────
@@ -370,11 +411,26 @@ export default class WorkspaceStatus extends View {
         .child(div().font_semibold().text_size(15).text_color(pctColor(t, p)).child(p == null ? "–" : `${p}%`)))
       .child(bar(p))
       .children(rows.filter(Boolean));
+    // Quit: first a normal quit (SIGTERM). If it is still there a moment later the button
+    // turns into Force quit, which asks once more before SIGKILL.
+    const quitBtn = (id, p) => {
+      if (!p.pid || p.uid !== s.uid || NO_QUIT.has(p.name)) return div().w(64).flex_none();
+      const st = this.quitting?.[p.pid];
+      const label = st === "sent" ? "結束中…" : st === "force" ? "強制結束" : st === "sure" ? "確定？" : "結束";
+      const red = st === "force" || st === "sure";
+      return div().id(`${id}-quit`).w(64).h(20).flex_none().flex().items_center().justify_center().rounded(5).text_size(11)
+        .bg(st === "sure" ? t.blocked : t.raised).text_color(st === "sure" ? t.solid_foreground : red ? t.blocked : t.muted)
+        .cursor_pointer().hover((x) => x.opacity(0.85))
+        .tooltip(st === "force" ? `${p.name} 沒有回應，強制結束（未存的東西會不見）` : `結束 ${p.name}（pid ${p.pid}）`)
+        .on_click((_e, cx) => this.quitProc(p, cx))
+        .child(label);
+    };
     const procs = (id, title, list, value) => v_flex().gap(2).pt(4)
       .child(div().text_size(11).text_color(t.dim).child(title))
       .children(list.map((p, i) => h_flex().id(`${id}-${i}`).gap(8).items_center().text_size(12)
         .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(p.name))
-        .child(div().w(70).flex_none().text_right().text_color(t.muted).child(value(p)))));
+        .child(div().w(70).flex_none().text_right().text_color(t.muted).child(value(p)))
+        .child(quitBtn(`${id}-${i}`, p))));
     const pressure = { 1: ["Normal", t.ansi2], 2: ["Warning", t.ansi3], 4: ["Critical", t.ansi1] }[s?.pressure] ?? ["–", t.dim];
     const cores = s?.pcores && s?.ecores ? `${s.ncpu} cores (${s.pcores}P + ${s.ecores}E)` : s?.ncpu ? `${s.ncpu} cores` : "";
     const load = Array.isArray(s?.load) ? s.load : String(s?.load ?? "").split(" ");
@@ -399,8 +455,10 @@ export default class WorkspaceStatus extends View {
           s.gpu_renderer != null ? kv("Renderer · Tiler", `${s.gpu_renderer}% · ${s.gpu_tiler ?? "–"}%`) : null,
           s.gpu_mem ? kv("GPU memory in use", mb(Number(s.gpu_mem))) : null,
         ])))
-      .child(h_flex().pt(8).items_center().text_size(11.5).text_color(t.dim)
-        .child(div().child(this.sysAt ? `Updated ${new Date(this.sysAt).toLocaleTimeString()} · refreshes every ${SYS_DETAIL_POLL / 1000}s` : "")));
+      .child(h_flex().pt(8).gap(8).items_center().text_size(11.5).text_color(t.dim)
+        .child(div().flex_1().min_w(0).truncate().child(this.purgeMsg ?? (this.sysAt ? `Updated ${new Date(this.sysAt).toLocaleTimeString()} · refreshes every ${SYS_DETAIL_POLL / 1000}s` : "")))
+        .child(btn("sys-purge", this.purging ? "釋放中…" : "釋放記憶體", (_e, cx) => this.purge(cx)).tooltip("清掉系統的檔案快取（sudo purge，會問管理員密碼）。效果通常不大，系統之後會再慢慢用回來"))
+        .child(btn("sys-activity", "活動監視器", () => exec("open", ["-a", "Activity Monitor"]).catch(() => {}))));
   }
 
   // ── Ticker settings popup ────────────────────────────────────

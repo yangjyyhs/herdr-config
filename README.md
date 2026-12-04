@@ -21,7 +21,7 @@ All keyboard shortcuts: [SHORTCUTS.md](SHORTCUTS.md).
 | `mods/jayson-history` | History tab: past Claude conversations in the focused folder; click to resume (or jump to it if open) |
 | `mods/jayson-toast` | Notifications: agent finished / needs you, with its last reply, plus a macOS notification when Herdr is in the background (posted by a small "Herdr Notify" app it builds in ~/Applications, so clicking it opens Herdr at that agent) |
 | `mods/jayson-git`, `mods/jayson-sidetabs` | Cursor-style Source Control tab next to Files: commit box (⌘↩), pull/push/sync, stage/unstage/discard, diffs |
-| `mods/jayson-workspace-status` | Status bar: repo ticker, CPU/MEM/GPU and Claude usage (each clickable: details, reset times, pace); fetches Claude usage (`claude-usage.sh`) and model (`claude-model.sh`) |
+| `mods/jayson-workspace-status` | Status bar: repo ticker, CPU/MEM/GPU and Claude usage (each clickable: details, reset times, pace; the CPU/MEM/GPU details can quit a top process, free memory with `purge` and open Activity Monitor); fetches Claude usage (`claude-usage.sh`) and model (`claude-model.sh`) |
 | `mods/jayson-window` | An older window scene (not used by the layout) |
 | `keys.json`, `settings.json` | My shortcuts and settings |
 | `claude/` | Claude Code side: status line (model + usage), subagent hook, settings snippet |
