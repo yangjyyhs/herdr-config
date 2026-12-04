@@ -22,7 +22,7 @@
     "cmd-shift-l": "layout.switch",
     "cmd-n": "space.new",
     "cmd-p": "mod.open:picker",
-    "cmd-shift-p": "app.palette",
+    "cmd-shift-p": "jayson-spaces.folderprev",
     "cmd-,": "app.settings",
     "cmd-shift-d": "pane.split:down",
     "cmd-shift-w": "pane.close",
