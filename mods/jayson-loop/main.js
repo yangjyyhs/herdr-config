@@ -30,6 +30,7 @@ const LINK = "backgrounds/.loop-folder";
 const STILLS = "backgrounds/.loop-still"; // the paused picture (first frame), regenerated
 const BLOCK = "aespa-loop"; // the layout block this sits in (resized when turned off / on)
 const BAR = 30;
+const CAPTION = 26; // the Agent buddy's caption line under its picture
 function findNode(node, id) {
   if (node?.id === id) return node;
   for (const c of node?.children ?? []) { const f = findNode(c, id); if (f) return f; }
@@ -150,7 +151,11 @@ export default class Loop extends View {
     const w = this.bw ?? 0;
     return v_flex().id("buddy").relative().size_full().overflow_hidden().bg(t.chrome).cursor_pointer().justify_end()
       .on_size_change((size, cx) => { const z = settings()?.zoom || 1, bw = size.width / z, bh = size.height / z;
-        if (Math.abs((this.bw ?? 0) - bw) > 0.5 || Math.abs((this.bh ?? 0) - bh) > 0.5) { this.bw = bw; this.bh = bh; cx.notify(); } })
+        if (Math.abs((this.bw ?? 0) - bw) > 0.5 || Math.abs((this.bh ?? 0) - bh) > 0.5) { this.bw = bw; this.bh = bh; cx.notify(); }
+        // The block fits the buddy: just the picture and its caption, so no empty space above
+        // it covers the agents list (the GIFs keep their own height, config.height).
+        const fit = Math.ceil(bw * 52 / 72) + CAPTION;
+        if (!c.off && bw > 0 && Math.abs(bh - fit) > 2) run("layout.resize", { id: BLOCK, px: fit }); })
       .on_hover((h, cx) => { this.hovered = h; cx.notify(); })
       .when(list.length > 1, (el) => el.tooltip("Click for another scene"))
       .on_click((_e, cx) => { this.bi++; this.bSince = Date.now(); cx.notify(); })
@@ -250,7 +255,7 @@ export default class Loop extends View {
             .bg(c.source === s ? t.raised : "#00000000").text_color(c.source === s ? t.foreground : t.muted)
             .when(c.source === s, (el) => el.font_semibold().shadow_xs())
             .hover((st) => st.text_color(t.foreground))
-            .on_click(() => set({ source: s })).child(label)))))
+            .on_click(() => { set({ source: s }); if (s === "gifs" && !c.off) run("layout.resize", { id: BLOCK, px: c.height }); }).child(label)))))
       .when(c.source === "agent", (el) => el
         .child(div().text_size(12).text_color(t.muted).child("A little buddy that works while your AI Agents work — typing away at its computer — and naps when none are running."))
         .child(v_flex().gap(6)
@@ -314,7 +319,7 @@ export default class Loop extends View {
   setOn(on) {
     const c = config();
     const node = findNode(layout(), BLOCK);
-    if (!on && node?.size?.px > BAR) setShared(CONFIG, { ...(shared(CONFIG) ?? {}), off: true, height: node.size.px });
+    if (!on && node?.size?.px > BAR && c.source === "gifs") setShared(CONFIG, { ...(shared(CONFIG) ?? {}), off: true, height: node.size.px });
     else setShared(CONFIG, { ...(shared(CONFIG) ?? {}), off: !on });
     run("layout.resize", { id: BLOCK, px: on ? c.height : BAR });
     this.since = Date.now();
