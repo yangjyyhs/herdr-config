@@ -223,11 +223,14 @@ export default class Stocks extends View {
   }
 
   // Terminal-style market label: dark frame, white mono text, a coloured line on the left.
-  label(t, m) {
+  // `closed` (in the bar, while that market isn't trading): the line goes grey and a dim
+  // "Closed" follows the name, so a quiet price reads as the last close, not live.
+  label(t, m, closed = false) {
     const s = this.s ?? 1;
     return h_flex().flex_none().h(18 * s).pr(6 * s).gap(5 * s).items_center().rounded(3).border_1().border_color(t.input).bg(t.background)
-      .child(div().w(2).h_full().bg(MARKETS[m].line))
-      .child(div().font_family(MONO).text_size(11 * s).font_bold().text_color("#ffffff").child(MARKETS[m].label));
+      .child(div().w(2).h_full().bg(closed ? t.dim : MARKETS[m].line))
+      .child(div().font_family(MONO).text_size(11 * s).font_bold().text_color("#ffffff").child(MARKETS[m].label))
+      .when(closed, (el) => el.child(div().font_family(MONO).text_size(9.5 * s).text_color(t.dim).child("Closed")));
   }
 
   // An item: an index shows the points it moved; a stock its price and percent.
@@ -314,7 +317,7 @@ export default class Stocks extends View {
         .on_mouse_down("left", stop)
         .tooltip(`${MARKETS[m].title} · ${isOpen(m) ? "open" : "closed"} · ${when} · click for settings`)
         .on_click(open)
-        .child(this.label(t, m))
+        .child(this.label(t, m, !isOpen(m)))
         .children(pinned.map((key) => this.item(t, key, quotes[key])))
         .when(pinned.length > 0 && keys.length > 0, (el) => el.child(div().w(1).h(14 * s).bg(t.border)))
         .when(keys.length > 0, (el) => el.child(this.ticker(t, m, keys, quotes)));
