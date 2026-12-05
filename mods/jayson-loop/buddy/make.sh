@@ -1,6 +1,7 @@
 #!/bin/sh
 # Rebuilds the hand-drawn pixel buddies, with a transparent background (the magenta in the frames). Needs ffmpeg.
-#   pixel/         the Pixel style: 2D pixel-game sprites drawn by pixel.rb (108x78, the bottom 60 rows 4x up = 432x240)
+#   pixel/         the Pixel style: 2D pixel-game sprites drawn by pixel.rb (108x78, the bottom 60 rows 4x up = 432x240):
+#                  work/ (+ work-energetic, work-tired, work-dying: the 5-hour limit stages), rest/ (coffee break), idle/ (asleep)
 #   pixel-classic/ the first, simpler version drawn by draw.awk (72x52, 6x up); not shown, kept as a recipe
 # (2d/ and 3d/ are made with Magnific, not here.)
 # Usage: make.sh [ffmpeg path]
@@ -16,6 +17,10 @@ classic() { # scene frames fps out
 }
 ruby pixel.rb typing "$T" && enc "$T/typing-%03d.ppm" 8 pixel/work/typing.webp crop=108:60:0:18
 ruby pixel.rb sleep "$T" && enc "$T/sleep-%03d.ppm" 6 pixel/idle/sleep.webp crop=108:60:0:18
+mkdir -p pixel/work-energetic && ruby pixel.rb typing-energetic "$T" && enc "$T/typing-energetic-%03d.ppm" 10 pixel/work-energetic/typing.webp crop=108:60:0:18
+mkdir -p pixel/work-tired && ruby pixel.rb typing-tired "$T" && enc "$T/typing-tired-%03d.ppm" 6 pixel/work-tired/typing.webp crop=108:60:0:18
+mkdir -p pixel/work-dying && ruby pixel.rb typing-dying "$T" && enc "$T/typing-dying-%03d.ppm" 5 pixel/work-dying/typing.webp crop=108:60:0:18
+mkdir -p pixel/rest && ruby pixel.rb rest "$T" && enc "$T/rest-%03d.ppm" 6 pixel/rest/coffee.webp crop=108:60:0:18
 classic typing 16 8 pixel-classic/work/typing.webp
 classic sleep 24 6 pixel-classic/idle/sleep.webp
 rm -rf "$T"; ls -l pixel/* pixel-classic/*

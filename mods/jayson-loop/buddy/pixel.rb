@@ -3,7 +3,7 @@
 # buddy's chair or bed stands, right on the mod's caption. Every object is its own layer
 # with a dark sprite outline and 3-tone shading; everything else is magenta (#ff00ff), which
 # make.sh turns transparent so Herdr's sidebar colour shows through.
-# Usage: ruby pixel.rb typing|sleep <outdir>   (make.sh runs it)
+# Usage: ruby pixel.rb typing|typing-energetic|typing-tired|typing-dying|rest|sleep <outdir>   (make.sh runs it)
 W, H = 108, 78
 C = {
   out: "2b1b2e", o1: "ffb27a", o2: "f2783c", o3: "c2502a",
@@ -58,74 +58,179 @@ def zee(l, x, y, s, c = :zzs) # a "Z", s pixels wide
   (1...s - 1).each { |i| l.px(x + s - 1 - i, y + i, c) }
 end
 
-def typing(f) # 20 frames
-  ls = []
+# The work scene's furniture, shared by every typing mood and the coffee break.
+def chair_layer
   chair = Layer.new
   chair.rect(8, 34, 4, 29, :w2)
   chair.rect(8, 62, 28, 3, :w1); chair.rect(10, 65, 3, 13, :w2); chair.rect(31, 65, 3, 13, :w2)
-  ls << chair.shade(:w1, :w3).outline
+  chair.shade(:w1, :w3).outline
+end
 
-  desk = Layer.new # a small desk: just the computer and a coffee
+def desk_layer # a small desk: just the computer and a coffee
+  desk = Layer.new
   desk.rect(40, 55, 46, 4, :w1); desk.rect(44, 59, 3, 19, :w2); desk.rect(80, 59, 3, 19, :w2)
-  ls << desk.shade(:w1, :w3).outline
+  desk.shade(:w1, :w3).outline
+end
 
-  mon = Layer.new # a small retro computer
+# A small retro computer; `screen` draws on it (code, a moon), `led` its power light.
+def monitor_layer(led)
+  mon = Layer.new
   mon.rrect(53, 34, 22, 18, :m2, 2); mon.rect(60, 52, 8, 3, :m2)
   mon.shade(:m1, :m3)
   mon.rrect(55, 36, 18, 13, :out, 1); mon.rrect(56, 37, 16, 11, :s0, 1)
-  mon.px(72, 50, f % 10 < 8 ? :cg : :m2)
-  ls << mon.outline
-  # Code being typed: 4 lines, one every 5 frames.
+  mon.px(72, 50, led ? :cg : :m2)
+  yield mon if block_given?
+  mon.outline
+end
+
+# Code being typed: 4 lines; `t` (0...20) is how far along, `cursor` blinks at the end.
+def code_on(mon, t, cursor)
   code = [[[0, 3, :cb], [4, 7, :cx]], [[2, 3, :cp], [6, 6, :cg]], [[2, 2, :cy], [5, 4, :cx], [10, 3, :cb]], [[0, 2, :cb], [3, 8, :cx]]]
-  k = f / 5; done = (f % 5 + 1) * 3
+  k = t / 5; done = (t % 5 + 1) * 3
   code.each_with_index do |segs, i|
     next if i > k
     lim = i < k ? 99 : done
     segs.each { |(x0, n, c)| n.times { |j| mon.px(58 + x0 + j, 39 + i * 2, c) if x0 + j < lim } }
-    if i == k && f % 2 == 0
+    if i == k && cursor
       last = segs.map { |(x0, n, _)| [x0 + n, lim].min }.max
       mon.px(58 + last, 39 + i * 2, :wh)
     end
   end
-  if f % 5 == 4 # a sparkle when a line is done
-    sp = Layer.new; sp.px(77, 31, :cy); sp.px(76, 32, :cy); sp.px(78, 32, :cy); sp.px(77, 33, :cy); sp.px(77, 32, :wh); ls << sp
-  end
+end
 
+def keyboard_layer(key) # key: the lit key (0..6), or nil
   kb = Layer.new
   kb.rect(43, 53, 14, 2, :m2); kb.shade(:m1, :m3)
   (0..6).each { |i| kb.px(44 + i * 2, 53, :m3) }
-  kb.px(44 + ((f * 5) % 7) * 2, 53, :cy)
-  ls << kb.outline
+  kb.px(44 + key * 2, 53, :cy) if key
+  kb.outline
+end
 
+def mug_layer(x, y)
   mug = Layer.new
-  mug.rect(77, 48, 5, 7, :wh); mug.shade(:wh, :wh2); mug.rect(78, 48, 3, 1, :cof)
-  mug.rect(82, 50, 1, 1, :wh2); mug.rect(83, 50, 1, 3, :wh2); mug.rect(82, 52, 1, 1, :wh2)
-  mug.rect(78, 51, 2, 2, :t1)
-  ls << mug.outline
-  st = Layer.new; s = (f / 3) % 2
-  [[78, 45], [79, 44], [78, 43], [79, 42]].each_with_index { |(x, y), i| st.px(x + (i + s) % 2, y - (f % 3 == 0 ? 0 : 1), :steam) }
-  ls << st
+  mug.rect(x, y, 5, 7, :wh); mug.shade(:wh, :wh2); mug.rect(x + 1, y, 3, 1, :cof)
+  mug.rect(x + 5, y + 2, 1, 1, :wh2); mug.rect(x + 6, y + 2, 1, 3, :wh2); mug.rect(x + 5, y + 4, 1, 1, :wh2)
+  mug.rect(x + 1, y + 3, 2, 2, :t1)
+  mug.outline
+end
 
-  body = Layer.new
-  body.rrect(17, 37, 26, 25, :o2, 5); body.shade(:o1, :o3)
-  body.px(21, 40, :wh); body.px(22, 40, :o1); body.px(21, 41, :o1)
-  if f % 20 == 13
-    body.rect(32, 47, 2, 1, :out); body.rect(38, 47, 2, 1, :out)
-  else
-    body.rect(32, 45, 2, 3, :out); body.rect(38, 45, 2, 3, :out); body.px(32, 45, :wh); body.px(38, 45, :wh)
+def steam_layer(x, y, f)
+  st = Layer.new; s = (f / 3) % 2
+  [[0, 3], [1, 2], [0, 1], [1, 0]].each_with_index { |(dx, dy), i| st.px(x + (dx + i + s) % 2, y + dy - (f % 3 == 0 ? 0 : 1), :steam) }
+  st
+end
+
+def sparkle(l, x, y, big)
+  l.px(x, y, :wh)
+  (big ? [1, 2] : [1]).each { |d| [[d, 0], [-d, 0], [0, d], [0, -d]].each { |dx, dy| l.px(x + dx, y + dy, :cy) } }
+end
+
+# The buddy at its computer. mood: :normal (the 25–50 % stage of the 5-hour limit), :energetic
+# (0–25 %), :tired (50–75 %) or :dying (75–100 %). 20 frames.
+def typing(f, mood = :normal)
+  ls = [chair_layer, desk_layer]
+  # How fast it works: code on the screen, the key lit, which paw is down.
+  t, key, d = case mood
+              when :energetic then [(f * 2) % 20, (f * 3) % 7, f % 2]
+              when :tired then [f / 2, ((f / 3) * 5) % 7, (f / 3) % 2]
+              when :dying then [7, f % 10 == 0 ? 3 : nil, 0]
+              else [f, (f * 5) % 7, f % 2]
+              end
+  ls << monitor_layer(f % 10 < 8) { |m| code_on(m, t, f % 2 == 0) }
+  if mood != :tired && mood != :dying && t % 5 == 4 # a sparkle when a line is done
+    sp = Layer.new; sparkle(sp, 77, 32, false); ls << sp
   end
-  body.rect(30, 49, 2, 1, :pink); body.rect(40, 49, 2, 1, :pink); body.px(36, 50, :out)
+  ls << keyboard_layer(key)
+  ls << mug_layer(77, 48) << steam_layer(78, 42, f)
+
+  if mood == :dying
+    # Slumped over the desk, pale, x x eyes, one limp arm on the keys; its little soul
+    # floats out above it and bobs back.
+    body = Layer.new
+    body.rrect(18, 45, 30, 17, :s2, 5); body.shade(:s1, :s3)
+    body.px(22, 48, :wh)
+    # "x x" eyes, and a wobbly mouth.
+    [32, 39].each { |ex| [[0, 0], [2, 0], [1, 1], [0, 2], [2, 2]].each { |(sx, sy)| body.px(ex + sx, 50 + sy, :out) } }
+    w = (f / 3) % 2; [35, 36, 37, 38].each_with_index { |x, i| body.px(x, 55 + (i + w) % 2, :out) }
+    ls << body.outline
+    legs = Layer.new; legs.rect(31, 61, 3, 6, :s3); legs.rect(36, 61, 3, 6, :s3); ls << legs.outline
+    arm = Layer.new; arm.rrect(42, 52 + (f % 10 == 0 ? 1 : 0), 11, 4, :s2, 1); ls << arm.shade(:s1, :s3).outline
+    bob = [0, 1, 2, 3, 2, 1][(f / 3) % 6]; sway = [0, 1, 1, 0, -1, -1][(f / 3) % 6]
+    soul = Layer.new; gx = 38 + sway; gy = 33 - bob
+    soul.rrect(gx, gy, 5, 5, :wh, 2); soul.px(gx + 1, gy + 5, :wh); soul.px(gx + 2, gy + 6, :wh); soul.px(gx + 2, gy + 5, :wh)
+    soul.px(gx + 1, gy + 2, :zzs); soul.px(gx + 3, gy + 2, :zzs)
+    ls << soul.outline
+    return ls
+  end
+
+  # energetic bounces in its seat; tired slouches 2 px lower.
+  oy = mood == :energetic ? -((f / 2) % 2) : mood == :tired ? 2 : 0
+  body = Layer.new
+  body.rrect(17, 37 + oy, 26, 25 - [oy, 0].max, :o2, 5); body.shade(:o1, :o3)
+  body.px(21, 40 + oy, :wh); body.px(22, 40 + oy, :o1); body.px(21, 41 + oy, :o1)
+  case mood
+  when :energetic # sparkly eyes, a big open smile, rosy cheeks
+    [32, 38].each { |x| body.rect(x, 45 + oy, 2, 3, :out); body.px(x, 45 + oy, :wh); body.px(x + 1, 47 + oy, :wh) }
+    body.rect(30, 49 + oy, 2, 1, :pink); body.rect(40, 49 + oy, 2, 1, :pink)
+    body.rect(34, 49 + oy, 3, 2, :out); body.px(35, 50 + oy, :pink)
+  when :tired # heavy half-shut eyes with dark rings, a flat mouth
+    [32, 38].each { |x| body.rect(x, 46 + oy, 2, 1, :o3); body.rect(x, 47 + oy, 2, 1, :out); body.rect(x, 49 + oy, 2, 1, :o3) }
+    body.rect(35, 51 + oy, 3, 1, :out)
+  else
+    if f % 20 == 13
+      body.rect(32, 47, 2, 1, :out); body.rect(38, 47, 2, 1, :out)
+    else
+      body.rect(32, 45, 2, 3, :out); body.rect(38, 45, 2, 3, :out); body.px(32, 45, :wh); body.px(38, 45, :wh)
+    end
+    body.rect(30, 49, 2, 1, :pink); body.rect(40, 49, 2, 1, :pink); body.px(36, 50, :out)
+  end
   ls << body.outline
   legs = Layer.new; lg = (f / 4) % 2
   legs.rect(33, 61, 3, 6 + lg, :o3); legs.rect(37, 61, 3, 7 - lg, :o3); ls << legs.outline
 
   # Two chubby paws taking turns on the keys: the far one behind, the near one in front.
-  far = Layer.new; d = f % 2
+  far = Layer.new
   far.rect(41, 50, 11, 3, :o3); far.rrect(50, 49 + d, 5, 4, :o2, 1)
   ls << far.shade(:o2, :o3).outline
   near = Layer.new
   near.rrect(38, 51, 8, 4, :o2, 1); near.rrect(44, 50 + (1 - d), 5, 4, :o2, 1)
   ls << near.shade(:o1, :o3).outline
+
+  fx = Layer.new
+  if mood == :energetic # a twinkling star by its head, and bounce lines
+    sparkle(fx, 47, 32 + oy, (f / 2) % 2 == 0)
+    if f % 4 < 2 then fx.px(14, 36, :cy); fx.px(15, 35, :cy); fx.px(13, 39, :cy); fx.px(14, 38, :cy) end
+    ls << fx
+  elsif mood == :tired # a sweat drop sliding down, and a sigh now and then
+    sy = 41 + oy + (f / 5) % 3
+    fx.px(23, sy, :cb); fx.rect(22, sy + 1, 2, 2, :cb); fx.px(22, sy + 1, :wh)
+    if (4..11).cover?(f)
+      p = (f - 4) / 3; fx.rrect(44 + p, 47 + oy - p * 2, 4, 3, :steam, 1)
+    end
+    ls << fx
+  end
+  ls
+end
+
+# A coffee break: no agent at work, tokens left. Leaning back, eyes shut happily, a mug held
+# up near its face, a sip now and then; the computer sleeps with a moon on its screen. 24 frames.
+def rest(f)
+  ls = [chair_layer, desk_layer]
+  ls << monitor_layer(false) { |m| m.rect(63, 40, 1, 5, :moon); m.px(64, 39, :moon); m.px(64, 45, :moon); m.px(65, 39, :moon2); m.px(65, 45, :moon2) }
+  ls << keyboard_layer(nil)
+  b = (f / 6) % 2; sip = (14..19).cover?(f) ? 2 : 0
+  body = Layer.new
+  body.rrect(15, 37 + b, 26, 25 - b, :o2, 5); body.shade(:o1, :o3)
+  body.px(19, 40 + b, :wh); body.px(20, 40 + b, :o1); body.px(19, 41 + b, :o1)
+  [29, 35].each { |x| body.px(x, 46 + b, :out); body.px(x + 1, 45 + b, :out); body.px(x + 2, 46 + b, :out) }
+  body.rect(27, 48 + b, 2, 1, :pink); body.rect(37, 48 + b, 2, 1, :pink)
+  body.px(32, 49 + b, :out); body.px(33, 50 + b, :out); body.px(34, 49 + b, :out) unless sip > 0
+  ls << body.outline
+  legs = Layer.new; legs.rect(30, 61, 3, 7, :o3); legs.rect(35, 61, 3, 7, :o3); ls << legs.outline
+  my = 48 - sip + b
+  far = Layer.new; far.rrect(44, my + 2, 4, 4, :o2, 1); ls << far.shade(:o2, :o3).outline
+  ls << mug_layer(39, my) << steam_layer(40, my - 6, f)
+  near = Layer.new; near.rrect(35, my + 2, 6, 4, :o2, 1); ls << near.shade(:o1, :o3).outline
   ls
 end
 
@@ -168,11 +273,18 @@ def sleep(f) # 24 frames: the same square orange buddy, asleep on a little cushi
   ls
 end
 
+# Scenes: typing, typing-energetic, typing-tired, typing-dying (20 frames), rest, sleep (24).
 scene, dir = ARGV
-n = scene == "typing" ? 20 : 24
-frames = n.times.map { |f| send(scene, f).each_with_object({}) { |l, g| g.merge!(l.g) } }
-# Centre the scene across the panel (one shift for every frame, so nothing jumps).
-xs = frames.flat_map { |g| g.keys.map(&:first) }
+draw = { "typing" => ->(f) { typing(f) }, "typing-energetic" => ->(f) { typing(f, :energetic) },
+         "typing-tired" => ->(f) { typing(f, :tired) }, "typing-dying" => ->(f) { typing(f, :dying) },
+         "rest" => ->(f) { rest(f) }, "sleep" => ->(f) { sleep(f) } }.fetch(scene)
+n = scene.start_with?("typing") ? 20 : 24
+flat = ->(fn, k) { k.times.map { |f| fn.(f).each_with_object({}) { |l, g| g.merge!(l.g) } } }
+frames = flat.(draw, n)
+# Centre the scene across the panel (one shift for every frame, so nothing jumps). Every desk
+# scene takes the normal typing's shift, so the desk stays put when the buddy's mood changes.
+ref = scene == "sleep" ? frames : flat.(->(f) { typing(f) }, 20)
+xs = ref.flat_map { |g| g.keys.map(&:first) }
 dx = (W - (xs.max - xs.min + 1)) / 2 - xs.min
 frames.each_with_index do |g0, f|
   g = g0.each_with_object({}) { |((x, y), c), h| h[[x + dx, y]] = c }
