@@ -3,7 +3,7 @@
 #   pixel/         the Pixel style: 2D pixel-game sprites drawn by pixel.rb (108x78, the bottom 60 rows 4x up = 432x240):
 #                  work/ (+ work-energetic, work-tired, work-dying: the 5-hour limit stages), rest/ (coffee break), idle/ (asleep)
 #   pixel-classic/ the first, simpler version drawn by draw.awk (72x52, 6x up); not shown, kept as a recipe
-# (2d/ and 3d/ are made with Magnific, not here.)
+# (2d/, the Cartoon style, is made with Magnific, not here.)
 # Usage: make.sh [ffmpeg path]
 cd "$(dirname "$0")" || exit 1
 FF=${1:-ffmpeg}; T=$(mktemp -d)
