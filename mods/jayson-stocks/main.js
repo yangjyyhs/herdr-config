@@ -77,20 +77,37 @@ function keyOf(text) {
   return null;
 }
 
-// Is the market trading now? (Weekdays; holidays not known: they just look open.)
-function isOpen(m, now = new Date()) {
-  const minutesAt = (offsetH) => {
-    const d = new Date(now.getTime() + offsetH * 3600000);
-    return { day: d.getUTCDay(), min: d.getUTCHours() * 60 + d.getUTCMinutes() };
-  };
-  if (m === "tw") { const { day, min } = minutesAt(8); return day >= 1 && day <= 5 && min >= 540 && min <= 815; }
-  // New York: daylight time from the 2nd Sunday of March to the 1st Sunday of November.
-  const y = now.getUTCFullYear();
-  const sunday = (month, nth) => { const first = new Date(Date.UTC(y, month, 1)).getUTCDay(); return 1 + ((7 - first) % 7) + (nth - 1) * 7; };
-  const dstStart = Date.UTC(y, 2, sunday(2, 2), 7), dstEnd = Date.UTC(y, 10, sunday(10, 1), 6);
-  const { day, min } = minutesAt(now.getTime() >= dstStart && now.getTime() < dstEnd ? -4 : -5);
-  return day >= 1 && day <= 5 && min >= 570 && min <= 960;
+// A market's own clock: weekday, minutes since its midnight, and its date ("2026-12-04").
+function marketClock(m, now = new Date()) {
+  let off = 8; // Taipei
+  if (m === "us") { // New York: daylight time from the 2nd Sunday of March to the 1st Sunday of November.
+    const y = now.getUTCFullYear();
+    const sunday = (month, nth) => { const first = new Date(Date.UTC(y, month, 1)).getUTCDay(); return 1 + ((7 - first) % 7) + (nth - 1) * 7; };
+    const dstStart = Date.UTC(y, 2, sunday(2, 2), 7), dstEnd = Date.UTC(y, 10, sunday(10, 1), 6);
+    off = now.getTime() >= dstStart && now.getTime() < dstEnd ? -4 : -5;
+  }
+  const d = new Date(now.getTime() + off * 3600000);
+  return { day: d.getUTCDay(), min: d.getUTCHours() * 60 + d.getUTCMinutes(), date: d.toISOString().slice(0, 10) };
 }
+const HOURS = { tw: [540, 815], us: [570, 960] }; // the regular session, minutes since midnight
+// Where a market is now: "open", "pre" (a trading day, before the bell) or "closed" (after the
+// close, weekends, holidays). Neither quote service says so outright, so the clock decides, and
+// the quotes catch holidays: 20 minutes after the bell, quotes that still show no trade today
+// (each quote's `day`: the date of its last trade; null: none today; undefined: can't tell)
+// mean there is no session today.
+function marketStatus(m, quotes = shared(QUOTES)?.quotes ?? {}, now = new Date()) {
+  const { day, min, date } = marketClock(m, now);
+  const [open, close] = HOURS[m];
+  if (day < 1 || day > 5 || min > close) return "closed";
+  if (min < open) return "pre";
+  if (min >= open + 20) {
+    const told = Object.entries(quotes).filter(([k, q]) => market(k) === m && q?.day !== undefined).map(([, q]) => q.day);
+    if (told.length && !told.includes(date)) return "closed";
+  }
+  return "open";
+}
+const isOpen = (m) => marketStatus(m) === "open";
+const STATUS_LABEL = { pre: "Pre-open", closed: "Closed" };
 
 // One call per market for the given keys. → { key: { name, price, change, pct, at } }
 async function fetchUS(codes) {
@@ -102,7 +119,9 @@ async function fetchUS(codes) {
   if (!Array.isArray(list)) list = [list];
   for (const q of list) {
     if (!q?.symbol || num(q.last) == null) continue;
-    out[`us:${q.symbol}`] = { name: q.symbol, price: num(q.last), change: num(q.change), pct: num(q.change_pct), at: Date.now() };
+    // day: the date of its last trade (in New York), for marketStatus's holiday check.
+    const day = /^\d{4}-\d{2}-\d{2}/.test(q.last_time ?? "") ? q.last_time.slice(0, 10) : undefined;
+    out[`us:${q.symbol}`] = { name: q.symbol, price: num(q.last), change: num(q.change), pct: num(q.change_pct), at: Date.now(), day };
   }
   return out;
 }
@@ -121,7 +140,9 @@ async function fetchTW(codes) {
     const price = num(q.z) ?? num(String(q.b ?? "").split("_")[0]) ?? prev;
     if (price == null || prev == null) continue;
     const change = price - prev;
-    out[`tw:${String(q.c).toUpperCase()}`] = { name: q.n, price, change, pct: prev ? (change / prev) * 100 : 0, at: Date.now() };
+    // day: today if it traded today (volume > 0), null if not; an index reports no volume.
+    const day = q.v == null ? undefined : num(q.v) > 0 && /^\d{8}$/.test(q.d ?? "") ? `${q.d.slice(0, 4)}-${q.d.slice(4, 6)}-${q.d.slice(6)}` : null;
+    out[`tw:${String(q.c).toUpperCase()}`] = { name: q.n, price, change, pct: prev ? (change / prev) * 100 : 0, at: Date.now(), day };
   }
   return out;
 }
@@ -223,14 +244,15 @@ export default class Stocks extends View {
   }
 
   // Terminal-style market label: dark frame, white mono text, a coloured line on the left.
-  // `closed` (in the bar, while that market isn't trading): the line goes grey and a dim
-  // "Closed" follows the name, so a quiet price reads as the last close, not live.
-  label(t, m, closed = false) {
+  // `state` (in the bar, while that market isn't trading: "pre" or "closed"): the line goes
+  // grey and a dim "Pre-open" / "Closed" follows the name, so a quiet price isn't read as live.
+  label(t, m, state = "open") {
+    const closed = state !== "open";
     const s = this.s ?? 1;
     return h_flex().flex_none().h(18 * s).pr(6 * s).gap(5 * s).items_center().rounded(3).border_1().border_color(t.input).bg(t.background)
       .child(div().w(2).h_full().bg(closed ? t.dim : MARKETS[m].line))
       .child(div().font_family(MONO).text_size(11 * s).font_bold().text_color("#ffffff").child(MARKETS[m].label))
-      .when(closed, (el) => el.child(div().font_family(MONO).text_size(9.5 * s).text_color(t.dim).child("Closed")));
+      .when(closed, (el) => el.child(div().font_family(MONO).text_size(9.5 * s).text_color(t.dim).child(STATUS_LABEL[state])));
   }
 
   // An item: an index shows the points it moved; a stock its price and percent.
@@ -315,9 +337,9 @@ export default class Stocks extends View {
         .bg(t.raised).border_1().border_color(t.input).shadow_xs().text_size(12.5 * s).cursor_pointer()
         .hover((st) => st.bg(t.hover).border_color(t.accent))
         .on_mouse_down("left", stop)
-        .tooltip(`${MARKETS[m].title} · ${isOpen(m) ? "open" : "closed"} · ${when} · click for settings`)
+        .tooltip(`${MARKETS[m].title} · ${{ open: "open", pre: "not open yet today", closed: "closed" }[marketStatus(m, quotes)]} · ${when} · click for settings`)
         .on_click(open)
-        .child(this.label(t, m, !isOpen(m)))
+        .child(this.label(t, m, marketStatus(m, quotes)))
         .children(pinned.map((key) => this.item(t, key, quotes[key])))
         .when(pinned.length > 0 && keys.length > 0, (el) => el.child(div().w(1).h(14 * s).bg(t.border)))
         .when(keys.length > 0, (el) => el.child(this.ticker(t, m, keys, quotes)));
@@ -450,7 +472,7 @@ export default class Stocks extends View {
         .child(h_flex().h(36).px(10).gap(10).items_center().border_b(1).border_color(t.border)
           .child(this.label(t, m))
           .child(div().flex_1().text_size(13.5).font_semibold().child(MARKETS[m].title))
-          .child(div().text_size(11).text_color(isOpen(m) ? UP : t.dim).child(isOpen(m) ? "● Open" : "○ Closed")))
+          .child(div().text_size(11).text_color(isOpen(m) ? UP : t.dim).child(isOpen(m) ? "● Open" : `○ ${STATUS_LABEL[marketStatus(m)]}`)))
         .child(v_flex().p(4).gap(1)
           .children(mine.map(row))
           .when(!mine.length, (el) => el.child(div().px(10).py(6).text_size(11.5).text_color(t.dim)
