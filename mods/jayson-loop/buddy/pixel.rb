@@ -61,7 +61,7 @@ end
 def typing(f) # 20 frames
   ls = []
   chair = Layer.new
-  chair.rect(8, 34, 4, 29, :w2); chair.rect(8, 40, 6, 2, :w2)
+  chair.rect(8, 34, 4, 29, :w2)
   chair.rect(8, 62, 28, 3, :w1); chair.rect(10, 65, 3, 13, :w2); chair.rect(31, 65, 3, 13, :w2)
   ls << chair.shade(:w1, :w3).outline
 
