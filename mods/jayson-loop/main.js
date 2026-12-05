@@ -10,9 +10,14 @@
 // backgrounds/.loop-folder (a symlink).
 //
 // Or "Agent buddy" (config.source "agent"): an animated buddy instead of the folder, in 3D (clay),
-// 2D (flat illustration) or pixel art, config.style "3d" | "2d" | "pixel" — buddy/<style>/work/* while an AI agent
-// works (typing), buddy/<style>/idle/* otherwise (sleeping), a new scene every `every` s. Any
-// .webp/.gif dropped in those folders joins in.
+// 2D (flat illustration) or pixel art, config.style "3d" | "2d" | "pixel", a new scene every `every` s.
+// Which folder of buddy/<style>/ plays (see buddyKind):
+//   work/          an AI agent works (typing); also the 25–50 % stage of the 5-hour limit
+//   work-energetic/ work-tired/ work-dying/   while working at 0–25 / 50–75 / 75–100 % of the
+//                  5-hour limit; a style without one types as in work/
+//   rest/          no agent at work, tokens left: a coffee break (a style without one sleeps, idle/)
+//   idle/          asleep: the 5-hour or week limit is used up
+// Any .webp/.gif dropped in those folders joins in.
 //
 // No repeats: a shuffled "bag" — every file plays once before any plays again. The bag and
 // where it is are kept in localStorage, so a reload or restart carries on; a new round never
@@ -26,6 +31,7 @@ const KEY = "loop.bag";
 const CONFIG = "loop.config";
 const DEFAULT_DIR = "Gifs";
 const BUDDY = "mods/jayson-loop/buddy";
+const KINDS = ["work", "work-energetic", "work-tired", "work-dying", "rest", "idle"];
 const LINK = "backgrounds/.loop-folder";
 const STILLS = "backgrounds/.loop-still"; // the paused picture (first frame), regenerated
 const BLOCK = "aespa-loop"; // the layout block this sits in (resized when turned off / on)
@@ -59,7 +65,7 @@ export default class Loop extends View {
     this.since = Date.now();
     this.hovered = false;
     this.durations = {}; // image path -> ms per play (0: a still image)
-    this.buddy = { "3d": { work: [], idle: [] }, "2d": { work: [], idle: [] }, pixel: { work: [], idle: [] } }; // the Agent buddy's scenes
+    this.buddy = { "3d": {}, "2d": {}, pixel: {} }; // the Agent buddy's scenes: style -> kind (KINDS) -> files
     this.bi = 0; this.bSince = Date.now();
     if (checking()) return;
     this.scan(cx); this.scanBuddy(cx);
@@ -70,7 +76,7 @@ export default class Loop extends View {
       const c = config();
       // Agent buddy: a new scene when the mood changes, and every `every` s.
       if (c.source === "agent") {
-        const mood = this.mood();
+        const mood = this.buddyKind(this.mood());
         if (mood !== this.bMood) { this.bMood = mood; this.bi = Math.floor(Math.random() * 64); this.bSince = Date.now(); cx.notify(); }
         else if (!c.off && Date.now() - this.bSince >= c.every * 1000) { this.bi++; this.bSince = Date.now(); cx.notify(); }
         return;
@@ -96,6 +102,18 @@ export default class Loop extends View {
     const full = (w) => w && (Number(w.utilization) >= 100 || Boolean(w.locked_reason));
     if (u && (full(u.five_hour) || full(u.seven_day))) return "broke";
     return agents().some((a) => a.status === "working") ? "dance" : "idle";
+  }
+
+  // The Agent buddy's folder: asleep when a limit is used up, a coffee break with no agent at
+  // work, and while working, how tired it looks follows the 5-hour limit's use.
+  buddyKind(mood) {
+    const has = (k) => (this.buddy[config().style]?.[k] ?? []).length > 0;
+    if (mood === "broke") return "idle";
+    if (mood === "idle") return has("rest") ? "rest" : "idle";
+    const w = shared("claude.usage")?.usage?.five_hour;
+    const p = Number(w?.utilization_precise ?? w?.utilization);
+    const tier = !isFinite(p) ? "work" : p < 25 ? "work-energetic" : p < 50 ? "work" : p < 75 ? "work-tired" : "work-dying";
+    return has(tier) ? tier : "work";
   }
 
   // When the used-up limit comes back: "3:00 PM", or "Mon 3:00 PM" if not today.
@@ -126,10 +144,10 @@ export default class Loop extends View {
     });
   }
 
-  // The buddy's scenes: buddy/<style>/work and buddy/<style>/idle (animations or pictures).
+  // The buddy's scenes: buddy/<style>/<kind>/ (animations or pictures), kinds as in KINDS.
   scanBuddy(cx) {
     cx.spawn(async (cx) => {
-      for (const style of ["3d", "2d", "pixel"]) for (const kind of ["work", "idle"]) {
+      for (const style of ["3d", "2d", "pixel"]) for (const kind of KINDS) {
         try {
           const r = await exec("sh", ["-c", 'cd "$1" 2>/dev/null && ls -1 | grep -iE "\\.(webp|gif|jpe?g|png)$"', "ls", `${appHome()}/${BUDDY}/${style}/${kind}`]);
           this.buddy[style][kind] = r.stdout.split("\n").filter(Boolean).map((f) => `${BUDDY}/${style}/${kind}/${f}`);
@@ -140,13 +158,13 @@ export default class Loop extends View {
   }
 
   renderBuddy(t, c, mood, gear, power) {
-    const scenes = this.buddy[c.style];
-    const list = mood === "dance" ? scenes.work : scenes.idle;
+    const kind = this.buddyKind(mood);
+    const list = this.buddy[c.style]?.[kind] ?? [];
     const src = list.length ? list[this.bi % list.length] : null;
     const n = agents().filter((a) => a.status === "working").length;
     const caption = mood === "broke" ? `💸 Broke — ${this.backAt() ? `back at ${this.backAt()}` : "back soon-ish"}`
       : mood === "dance" ? `⚒ ${n} AI Agent${n === 1 ? "" : "s"} at work`
-      : "💤 No agents — on a break";
+      : kind === "rest" ? "☕ No agents — coffee break" : "💤 No agents — on a break";
     // The picture (432x240, cut off at the feet) stands on the caption: full width, its height
     // from that, at the bottom of the block.
     const w = this.bw ?? 0;
