@@ -140,6 +140,8 @@ export default class WorkspaceStatus extends View {
       this.cfgSearch.on("change", (_e, cx) => { this.cfgQuery = this.cfgSearch.value(); cx.notify(); });
       this.loadCandidates(cx);
       this.loadAccounts(cx);
+      // A login finished in its tab adds an account: keep the list current while open.
+      cx.timer.every(3000, (cx) => this.loadAccounts(cx));
       return;
     }
     if (props()?.usage) { cx.timer.every(60000, (cx) => cx.notify()); return; }
@@ -493,6 +495,14 @@ export default class WorkspaceStatus extends View {
     });
   }
 
+  // Adds an account: gh's browser login in a new tab (it needs a terminal for the code).
+  // The new account becomes gh's active one; the list picks it up when it's done.
+  addAccount() {
+    const login = GH_ENV + "gh auth login -h github.com -p https -w; echo; echo 'Done: you can close this tab (Cmd+W).'; read _";
+    run("tab.new", { name: "GitHub login", argv: ["/bin/sh", "-c", login] });
+    closeOverlay(props()?.overlay);
+  }
+
   // Makes another account gh's active one (git pushes through gh, so they follow).
   switchAccount(user, cx) {
     if (this.switching) return;
@@ -533,6 +543,10 @@ export default class WorkspaceStatus extends View {
             .when(!on, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.switchAccount(u, cx)))
             .child(busy ? "Switching…" : `${on ? "✓ " : ""}@${u}`);
         }))
+        .child(div().id("acct-add").w(26).h(26).flex().items_center().justify_center().rounded(6).text_size(14)
+          .border_1().border_color(t.input).bg(t.raised).text_color(t.foreground)
+          .cursor_pointer().hover((s) => s.bg(t.hover)).tooltip("Add a GitHub account (gh auth login)")
+          .on_click(() => this.addAccount()).child("＋"))
         .when(!this.accounts, (el) => el.child(div().text_size(12).text_color(t.dim).child("Reading…")))
         .when(Boolean(this.accounts) && !this.accounts.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("Not logged in: run gh auth login"))))
       .when(Boolean(this.acctNote), (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(this.acctNote)))
