@@ -9,6 +9,8 @@ const POLL = 5 * 60 * 1000;
 // Repo ticker: git status every 30s, a quiet `git fetch` every 5 min (so "to pull"
 // is known). It scrolls left continuously. Which repos and how fast: shared
 // "ticker.config" { repos: [paths] | null (= repos of open spaces), speed (px/s) }.
+const GH_KEY = "ticker.ghUser"; // the GitHub account gh is using now
+const GH_ENV = 'PATH="$HOME/.local/git-env/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; ';
 const REPO_STATUS = 30 * 1000, REPO_FETCH = 5 * 60 * 1000, TICK = 500;
 const TICKER_KEY = "ticker.config";
 const USAGE_KEY = "claude.usage"; // { usage, at }: the last fetch, for the details dialog
@@ -137,6 +139,7 @@ export default class WorkspaceStatus extends View {
       this.cfgSearch = InputState.new({ placeholder: "Search repos" });
       this.cfgSearch.on("change", (_e, cx) => { this.cfgQuery = this.cfgSearch.value(); cx.notify(); });
       this.loadCandidates(cx);
+      this.loadAccounts(cx);
       return;
     }
     if (props()?.usage) { cx.timer.every(60000, (cx) => cx.notify()); return; }
@@ -172,7 +175,6 @@ export default class WorkspaceStatus extends View {
     this.scanRepos(cx);
     cx.timer.every(SCAN_EVERY, (cx) => this.scanRepos(cx));
     this.refreshRepos(cx, false);
-    this.ghUser = null;
     this.fetchGhUser(cx);
     cx.timer.every(REPO_STATUS, (cx) => this.fetchGhUser(cx));
     cx.timer.after(3000, (cx) => this.refreshRepos(cx, true));
@@ -260,9 +262,9 @@ export default class WorkspaceStatus extends View {
   fetchGhUser(cx) {
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("/bin/sh", ["-c", 'PATH="$HOME/.local/git-env/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; gh config get -h github.com user'], { timeout: 5000 });
+        const r = await exec("/bin/sh", ["-c", GH_ENV + "gh config get -h github.com user"], { timeout: 5000 });
         const user = r.code === 0 ? r.stdout.trim() || null : null;
-        if (user !== this.ghUser) { this.ghUser = user; cx.notify(); }
+        if (user !== (shared(GH_KEY) ?? null)) setShared(GH_KEY, user);
       } catch {}
     });
   }
@@ -300,13 +302,13 @@ export default class WorkspaceStatus extends View {
   // stopping. Click: its settings.
   ticker(t) {
     const list = Object.values(this.repos).sort((a, b) => b.behind - a.behind || b.changes - a.changes || b.ahead - a.ahead || a.name.localeCompare(b.name));
-    const open = () => openOverlay({ mod: "jayson-workspace-status", kind: "dialog", width: 520, height: 545, props: { config: true } });
+    const open = () => openOverlay({ mod: "jayson-workspace-status", kind: "dialog", width: 520, height: 585, props: { config: true } });
     const pill = chip(t, h_flex().id("repo-ticker")).flex_1().min_w(0).pl(10).pr(0).gap(8)
       .overflow_hidden()
       .hover((s) => s.bg(t.hover)).on_click(open)
       .child(svg("mods/workspace-chrome/git-branch.svg").size(13).flex_none().text_color(t.dim))
-      .when(Boolean(this.ghUser), (el) => el
-        .child(div().flex_none().font_semibold().text_color(t.accent).child(`@${this.ghUser}`))
+      .when(Boolean(shared(GH_KEY)), (el) => el
+        .child(div().flex_none().font_semibold().text_color(t.accent).child(`@${shared(GH_KEY)}`))
         .child(div().flex_none().text_color(t.border).child("│")));
     if (!list.length) return pill.tooltip("Click to choose repos").child(div().text_color(t.dim).child("No repos tracked · click to choose"));
     const seg = (text, color, bold) => div().flex_none().text_color(color).when(Boolean(bold), (el) => el.font_semibold()).child(text);
@@ -332,7 +334,7 @@ export default class WorkspaceStatus extends View {
       .left(this.moving && W ? -W : 0)
       .transition("left", { duration: Math.max(100, Math.round((W / this.speed) * 1000)), easing: "linear" })
       .children(Array.from({ length: copies }, (_, k) => line(k)));
-    return pill.tooltip(`${this.ghUser ? `GitHub: ${this.ghUser} (gh's active account) · ` : ""}Click to choose repos and speed`)
+    return pill.tooltip(`${shared(GH_KEY) ? `GitHub: ${shared(GH_KEY)} (gh's active account) · ` : ""}Click to choose repos and speed`)
       .child(div().id("ticker-view").relative().flex_1().min_w(0).h_full().overflow_hidden()
         .on_size_change((size, cx) => { if (Math.abs(size.width - this.viewW) > 1) { this.viewW = size.width; cx.notify(); } })
         .child(strip));
@@ -480,6 +482,34 @@ export default class WorkspaceStatus extends View {
     });
   }
 
+  // The GitHub accounts gh is logged in to (github.com), read from gh's own hosts.yml.
+  loadAccounts(cx) {
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("/bin/sh", ["-c", `awk '/^github.com:/{g=1;next} /^[^ ]/{g=0} g&&/^    users:/{u=1;next} g&&u&&/^        [^ ]/{sub(/:.*/,"");gsub(/ /,"");print;next} g&&/^    [^ ]/{u=0}' "\${GH_CONFIG_DIR:-$HOME/.config/gh}/hosts.yml"`], { timeout: 5000 });
+        this.accounts = r.stdout.split("\n").map((x) => x.trim()).filter(Boolean);
+      } catch { this.accounts = []; }
+      cx.notify();
+    });
+  }
+
+  // Makes another account gh's active one (git pushes through gh, so they follow).
+  switchAccount(user, cx) {
+    if (this.switching) return;
+    this.switching = user;
+    this.acctNote = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("/bin/sh", ["-c", GH_ENV + 'gh auth switch -h github.com -u "$1" 2>&1', "sw", user], { timeout: 15000 });
+        if (r.code === 0) setShared(GH_KEY, user);
+        else this.acctNote = (r.stdout || r.stderr || "Couldn't switch").trim().split("\n").pop();
+      } catch (e) { this.acctNote = String(e?.message ?? e); }
+      this.switching = null;
+      cx.notify();
+    });
+  }
+
   renderConfig(t) {
     const cfg = tickerConfig();
     const chosen = new Set(cfg.repos ?? [...(this.defaults ?? [])]);
@@ -493,6 +523,19 @@ export default class WorkspaceStatus extends View {
       .child(h_flex().items_center().justify_between()
         .child(div().text_size(14).font_semibold().child("Repo ticker"))
         .child(btn("cfg-close", "Done", () => closeOverlay(props().overlay), true)))
+      .child(h_flex().gap(6).items_center().flex_wrap()
+        .child(div().text_color(t.muted).mr(2).child("GitHub account"))
+        .children((this.accounts ?? []).map((u) => {
+          const on = u === shared(GH_KEY), busy = this.switching === u;
+          return div().id(`acct-${u}`).px(10).h(26).flex().items_center().gap(6).rounded(6).text_size(12)
+            .border_1().border_color(on ? t.accent : t.input).bg(on ? t.accent : t.raised)
+            .text_color(on ? t.accent_foreground : t.foreground).when(on, (el) => el.font_semibold())
+            .when(!on, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.switchAccount(u, cx)))
+            .child(busy ? "Switching…" : `${on ? "✓ " : ""}@${u}`);
+        }))
+        .when(!this.accounts, (el) => el.child(div().text_size(12).text_color(t.dim).child("Reading…")))
+        .when(Boolean(this.accounts) && !this.accounts.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("Not logged in: run gh auth login"))))
+      .when(Boolean(this.acctNote), (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(this.acctNote)))
       .child(h_flex().gap(8).items_center()
         .child(div().text_color(t.muted).child("Scroll speed"))
         .child(btn("speed-down", "−", () => set({ speed: Math.max(10, cfg.speed - 10) })))
