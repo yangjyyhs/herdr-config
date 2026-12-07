@@ -172,6 +172,9 @@ export default class WorkspaceStatus extends View {
     this.scanRepos(cx);
     cx.timer.every(SCAN_EVERY, (cx) => this.scanRepos(cx));
     this.refreshRepos(cx, false);
+    this.ghUser = null;
+    this.fetchGhUser(cx);
+    cx.timer.every(REPO_STATUS, (cx) => this.fetchGhUser(cx));
     cx.timer.after(3000, (cx) => this.refreshRepos(cx, true));
     cx.timer.every(REPO_STATUS, (cx) => this.refreshRepos(cx, false));
     cx.timer.every(REPO_FETCH, (cx) => this.refreshRepos(cx, true));
@@ -253,6 +256,17 @@ export default class WorkspaceStatus extends View {
     });
   }
 
+  // The GitHub account gh is using now (its active account), shown at the ticker's left.
+  fetchGhUser(cx) {
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("/bin/sh", ["-c", 'PATH="$HOME/.local/git-env/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; gh config get -h github.com user'], { timeout: 5000 });
+        const user = r.code === 0 ? r.stdout.trim() || null : null;
+        if (user !== this.ghUser) { this.ghUser = user; cx.notify(); }
+      } catch {}
+    });
+  }
+
   refreshRepos(cx, fetch) {
     if (this.repoBusy) return;
     this.repoBusy = true;
@@ -290,7 +304,10 @@ export default class WorkspaceStatus extends View {
     const pill = chip(t, h_flex().id("repo-ticker")).flex_1().min_w(0).pl(10).pr(0).gap(8)
       .overflow_hidden()
       .hover((s) => s.bg(t.hover)).on_click(open)
-      .child(svg("mods/workspace-chrome/git-branch.svg").size(13).flex_none().text_color(t.dim));
+      .child(svg("mods/workspace-chrome/git-branch.svg").size(13).flex_none().text_color(t.dim))
+      .when(Boolean(this.ghUser), (el) => el
+        .child(div().flex_none().font_semibold().text_color(t.accent).child(`@${this.ghUser}`))
+        .child(div().flex_none().text_color(t.border).child("│")));
     if (!list.length) return pill.tooltip("Click to choose repos").child(div().text_color(t.dim).child("No repos tracked · click to choose"));
     const seg = (text, color, bold) => div().flex_none().text_color(color).when(Boolean(bold), (el) => el.font_semibold()).child(text);
     const item = (r) => {
@@ -315,7 +332,7 @@ export default class WorkspaceStatus extends View {
       .left(this.moving && W ? -W : 0)
       .transition("left", { duration: Math.max(100, Math.round((W / this.speed) * 1000)), easing: "linear" })
       .children(Array.from({ length: copies }, (_, k) => line(k)));
-    return pill.tooltip("Click to choose repos and speed")
+    return pill.tooltip(`${this.ghUser ? `GitHub: ${this.ghUser} (gh's active account) · ` : ""}Click to choose repos and speed`)
       .child(div().id("ticker-view").relative().flex_1().min_w(0).h_full().overflow_hidden()
         .on_size_change((size, cx) => { if (Math.abs(size.width - this.viewW) > 1) { this.viewW = size.width; cx.notify(); } })
         .child(strip));
