@@ -34,7 +34,9 @@ const DEFAULT_ITEMS = [{ key: "us:.SPX", pinned: true }, { key: "tw:T00", pinned
 const UP = "#4ade80", DOWN = "#f87171";
 const ROW = 26;           // ticker line height
 const SLIDE = 350;        // ms for one slide up
-const MIN_SCALE = 0.72;   // the smallest the markets scale to before the pinned items fold away
+const MIN_SCALE = 0.72;   // the smallest the markets scale to before they show less:
+// everything; no "Closed" / index levels; just the pinned items; just Taiwan's.
+const STAGES = [{}, { short: true }, { short: true, bare: true }, { short: true, bare: true, solo: true }];
 const BUTTONS = 76;       // the bar's ↻ and + buttons, their gaps and its right padding
 const STALE_SHOWN = 15;   // s: a ticker item older than this is refetched when it shows
 const CLOSED_EVERY = 300; // s: at most this often while the market is closed
@@ -164,6 +166,7 @@ export default class Stocks extends View {
     }
     // Per market: which ticker item shows, whether it's sliding, since when it shows.
     this.tk = { us: { pos: 0, lap: 0, moving: false, since: Date.now() }, tw: { pos: 0, lap: 0, moving: false, since: Date.now() } };
+    this.w = {}; // measured widths at full size: itemW / labelW → px
     this.busy = { us: false, tw: false };
     this.lastTw = 0;
     this.force = false;
@@ -172,6 +175,7 @@ export default class Stocks extends View {
     cx.timer.every(1000, (cx) => this.tick(cx));
   }
 
+  // A market's ticker items: the ones that aren't pinned.
   tickerKeys(m, c = config()) { return c.items.filter((i) => !i.pinned && market(i.key) === m).map((i) => i.key); }
 
   // Every second: slide tickers whose time is up, and fetch what's due.
@@ -246,13 +250,13 @@ export default class Stocks extends View {
   // Terminal-style market label: dark frame, white mono text, a coloured line on the left.
   // `state` (in the bar, while that market isn't trading: "pre" or "closed"): the line goes
   // grey and a dim "Pre-open" / "Closed" follows the name, so a quiet price isn't read as live.
-  label(t, m, state = "open") {
+  label(t, m, state = "open", short = false) {
     const closed = state !== "open";
     const s = this.s ?? 1;
     return h_flex().flex_none().h(18 * s).pr(6 * s).gap(5 * s).items_center().rounded(3).border_1().border_color(t.input).bg(t.background)
       .child(div().w(2).h_full().bg(closed ? t.dim : MARKETS[m].line))
       .child(div().font_family(MONO).text_size(11 * s).font_bold().text_color("#ffffff").child(MARKETS[m].label))
-      .when(closed, (el) => el.child(div().font_family(MONO).text_size(9.5 * s).text_color(t.dim).child(STATUS_LABEL[state])));
+      .when(closed && !short, (el) => el.child(div().font_family(MONO).text_size(9.5 * s).text_color(t.dim).child(STATUS_LABEL[state])));
   }
 
   // An item: an index shows the points it moved; a stock its price and percent.
@@ -262,9 +266,19 @@ export default class Stocks extends View {
     if (!q) return row.child(this.seg("–", t.dim));
     const col = tint(t, q.change);
     // An index: its level, then the points it moved.
-    if (isIndex(key)) return row.child(this.seg(fmt(q.price), t.muted)).child(this.seg(`${arrow(q.change)}${fmt(Math.abs(q.change))}`, col, true));
+    if (isIndex(key)) return row.when(!STAGES[this.stage ?? 0].short, (el) => el.child(this.seg(fmt(q.price), t.muted))).child(this.seg(`${arrow(q.change)}${fmt(Math.abs(q.change))}`, col, true));
     return row.child(this.seg(fmt(q.price, q.price >= 1000 ? 0 : 2), t.muted))
       .child(this.seg(`${arrow(q.change)}${fmt(Math.abs(q.pct))}%`, col, true));
+  }
+
+  // Keeps an element's width, as it would be at full size (scale 1), under `key`. The scale
+  // is the one it was drawn at, so a measurement is right whenever it arrives.
+  measured(el, key) {
+    const s = this.s ?? 1, zoom = settings()?.zoom || 1;
+    return el.on_size_change((size, cx) => {
+      const w = size.width / zoom / s;
+      if (w > 0 && Math.abs((this.w[key] ?? 0) - w) > 0.5) { this.w[key] = w; cx.notify(); }
+    });
   }
 
   // One line tall. Inside, every item stacked in a column (and the first again at the
@@ -273,53 +287,68 @@ export default class Stocks extends View {
   // so there's never blank space after it.
   ticker(t, m, keys, quotes) {
     const k = this.tk[m];
-    const row = ROW * (this.s ?? 1);
+    const s = this.s ?? 1;
+    const row = ROW * s;
     const shown = k.pos % keys.length;
     const list = keys.length > 1 ? [...keys, keys[0]] : keys;
-    const widths = (this.widths ??= { us: {}, tw: {} })[m];
-    const target = widths[keys[(shown + (k.moving ? 1 : 0)) % keys.length]];
-    // For fitting the bar: the width it takes now, and the widest it gets.
-    (this.tkNow ??= {})[m] = target ?? 0;
-    (this.tkMax ??= {})[m] = Math.max(0, ...keys.map((key) => widths[key] ?? 0));
-    const zoom = settings()?.zoom || 1;
+    const target = Math.ceil((this.w[this.itemW(keys[(shown + (k.moving ? 1 : 0)) % keys.length], STAGES[this.stage ?? 0].short)] ?? 0) * s);
     return div().id(`tk-${m}`).h(row).flex_none().overflow_hidden()
       .when(target > 0, (el) => el.w(target).transition("width", { duration: SLIDE, easing: "ease-in-out" }))
       .child(v_flex().id(`tk-${m}-${k.lap}`).relative().items_start()
         .top(-(shown + (k.moving ? 1 : 0)) * row).transition("top", { duration: SLIDE, easing: "ease-in-out" })
-        .children(list.map((key, i) => h_flex().id(`tkw-${m}-${i}`).flex_none().h(row).items_center()
-          .on_size_change((size, cx) => {
-            const w = Math.ceil(size.width / zoom);
-            if (i < keys.length && Math.abs((widths[key] ?? 0) - w) > 0.5) { widths[key] = w; cx.notify(); }
-          })
-          .child(this.item(t, key, quotes[key])))));
+        .children(list.map((key, i) => {
+          const line = h_flex().id(`tkw-${m}-${i}-${key}`).flex_none().h(row).items_center().child(this.item(t, key, quotes[key]));
+          return i < keys.length ? this.measured(line, this.itemW(key, STAGES[this.stage ?? 0].short)) : line;
+        })));
   }
 
-  // Fit the bar's width: as the window narrows, the markets scale down (text and spacing,
-  // to MIN_SCALE); narrower still, the pinned items fold away and each market keeps just its
-  // ticker. Measured with each ticker at its widest, so the size doesn't jump as it slides.
-  fit(cx) {
-    const room = (this.avail ?? 0) - BUTTONS;
-    if (!(room > 0) || !(this.natural > 0)) return;
-    const s = this.s ?? 1;
-    const slack = ["us", "tw"].reduce((a, m) => a + Math.max(0, (this.tkMax?.[m] ?? 0) - (this.tkNow?.[m] ?? 0)), 0);
-    const base = (this.natural + slack) / s; // the markets' width at full size, in this mode
-    if (!this.compact) this.fullBase = base;
-    const compact = this.compact ? !(this.fullBase && this.fullBase * MIN_SCALE <= room - 8) : base * MIN_SCALE > room;
-    if (compact !== Boolean(this.compact)) { this.compact = compact; this.s = 1; this.solo = false; cx.notify(); return; } // measure again
-    // Folded and still too wide: just one market (Taiwan), until both fit again.
-    if (compact) {
-      if (!this.solo) this.twoBase = base;
-      const solo = this.solo ? !(this.twoBase * MIN_SCALE <= room - 8) : base * MIN_SCALE > room;
-      if (solo !== Boolean(this.solo)) { this.solo = solo; this.s = 1; cx.notify(); return; }
-    }
-    const next = Math.max(MIN_SCALE, Math.min(1, room / base));
-    if (Math.abs(next - s) > 0.015) { this.s = next; cx.notify(); }
+  // What a market shows in a stage (see STAGES): its pinned items, always, and its ticker's.
+  parts(m, c, stage) {
+    const pinned = c.items.filter((i) => i.pinned && market(i.key) === m).map((i) => i.key);
+    return { pinned, turns: stage.bare && pinned.length ? [] : this.tickerKeys(m, c) };
+  }
+  // The names widths are kept under: an index and a label are narrower when short.
+  itemW(key, short) { return short && isIndex(key) ? `${key}~short` : key; }
+  labelW(m, short) { return `label-${m}-${short ? "open" : marketStatus(m)}`; }
+
+  // A market's width at full size, from its parts' measured widths (never the animated
+  // whole), with its ticker at its widest. Parts not drawn yet: a guess.
+  widthOf(m, c, stage) {
+    const { pinned, turns } = this.parts(m, c, stage);
+    if (!pinned.length && !turns.length) return 0;
+    const w = (key) => this.w[this.itemW(key, stage.short)] ?? (stage.short && isIndex(key) ? 105 : 160);
+    const label = this.labelW(m, stage.short);
+    return 17 + (this.w[label] ?? (label.endsWith("open") ? 30 : 80)) + pinned.reduce((a, key) => a + 10 + w(key), 0)
+      + (pinned.length && turns.length ? 11 : 0) + (turns.length ? 10 + Math.max(...turns.map(w)) : 0);
+  }
+
+  // Fit the bar's width, on every render: the markets scale with the window (text and
+  // spacing, 1 to MIN_SCALE); when the smallest size still doesn't fit, the next of STAGES.
+  // Pinned items never join the ticker. Nothing is remembered but the current stage (8 px of
+  // slack before going back), so it always comes back when there's room.
+  fit(c) {
+    const room = (this.avail ?? 0) - BUTTONS - 4;
+    if (!(room > 0)) return;
+    const width = (stage) => {
+      const us = this.widthOf("us", c, stage), tw = this.widthOf("tw", c, stage);
+      return stage.solo && tw ? tw : us + tw + (us && tw ? 6 : 0);
+    };
+    const was = this.stage ?? 0;
+    let n = STAGES.findIndex((stage, i) => width(stage) * MIN_SCALE <= room - (i < was ? 8 : 0));
+    if (n < 0) n = STAGES.length - 1;
+    this.stage = n;
+    const next = Math.max(MIN_SCALE, Math.min(1, room / Math.max(1, width(STAGES[n]))));
+    const now = this.s ?? 1;
+    // Shrink as soon as it doesn't fit; grow only for a visible difference.
+    if (next < now - 0.002 || next > now + 0.015 || (next === 1 && now !== 1)) this.s = next;
   }
 
   render() {
     const t = theme();
     if (props()?.config) return this.renderConfig(t);
     const c = config();
+    this.fit(c);
+    const stage = STAGES[this.stage ?? 0];
     const s = this.s ?? 1;
     const quotes = shared(QUOTES)?.quotes ?? {};
     const open = () => openOverlay({ mod: "jayson-stocks", kind: "dialog", width: 560, height: 660, props: { config: true } });
@@ -328,10 +357,7 @@ export default class Stocks extends View {
     const ago = newest ? Math.round((Date.now() - newest) / 1000) : null;
     const when = ago == null ? "Loading quotes…" : ago < 60 ? `Updated ${ago} s ago` : `Updated ${Math.round(ago / 60)} min ago`;
     const group = (m) => {
-      const pinned = this.compact ? [] : c.items.filter((i) => i.pinned && market(i.key) === m).map((i) => i.key);
-      let keys = this.tickerKeys(m, c);
-      // Folded: the pinned ones join the ticker, so nothing is lost.
-      if (this.compact) keys = [...c.items.filter((i) => i.pinned && market(i.key) === m).map((i) => i.key).filter((k) => !keys.includes(k)), ...keys];
+      const { pinned, turns: keys } = this.parts(m, c, stage);
       if (!pinned.length && !keys.length) return null;
       return h_flex().id(`grp-${m}`).flex_none().h(28 * s).pl(5 * s).pr(10 * s).gap(10 * s).items_center().rounded(6)
         .bg(t.raised).border_1().border_color(t.input).shadow_xs().text_size(12.5 * s).cursor_pointer()
@@ -339,8 +365,8 @@ export default class Stocks extends View {
         .on_mouse_down("left", stop)
         .tooltip(`${MARKETS[m].title} · ${{ open: "open", pre: "not open yet today", closed: "closed" }[marketStatus(m, quotes)]} · ${when} · click for settings`)
         .on_click(open)
-        .child(this.label(t, m, marketStatus(m, quotes)))
-        .children(pinned.map((key) => this.item(t, key, quotes[key])))
+        .child(this.measured(h_flex().id(`lbl-${m}`).flex_none().child(this.label(t, m, marketStatus(m, quotes), stage.short)), this.labelW(m, stage.short)))
+        .children(pinned.map((key) => this.measured(h_flex().id(`pin-${key}`).flex_none().child(this.item(t, key, quotes[key])), this.itemW(key, stage.short))))
         .when(pinned.length > 0 && keys.length > 0, (el) => el.child(div().w(1).h(14 * s).bg(t.border)))
         .when(keys.length > 0, (el) => el.child(this.ticker(t, m, keys, quotes)));
     };
@@ -349,10 +375,9 @@ export default class Stocks extends View {
       .on_mouse_down("left", stop).tooltip(tip).on_click(action).child(label);
     const zoom = settings()?.zoom || 1;
     return h_flex().id("stocks-bar").size_full().overflow_hidden().items_center().justify_end().gap(6).pr(8)
-      .on_size_change((size, cx) => { const w = size.width / zoom; if (Math.abs((this.avail ?? 0) - w) > 0.5) { this.avail = w; this.fit(cx); } })
+      .on_size_change((size, cx) => { const w = size.width / zoom; if (Math.abs((this.avail ?? 0) - w) > 0.5) { this.avail = w; cx.notify(); } })
       .child(h_flex().id("stocks-markets").flex_none().items_center().gap(6 * s)
-        .on_size_change((size, cx) => { const w = size.width / zoom; if (Math.abs((this.natural ?? 0) - w) > 0.5) { this.natural = w; this.fit(cx); } })
-        .children((this.solo ? ["tw"] : ["us", "tw"]).map(group).filter(Boolean)))
+        .children((stage.solo && c.items.some((i) => market(i.key) === "tw") ? ["tw"] : ["us", "tw"]).map(group).filter(Boolean)))
       .child(iconBtn("stocks-refresh", "↻", `Refresh now · ${when}`, (_e, cx) => { this.force = true; this.lastTw = 0; this.fetchDue(cx); }, 15))
       // The + menu (new terminal, agents, worktree…), here at the right end of the bar.
       .child(iconBtn("stocks-new-tab", "+", "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })));
