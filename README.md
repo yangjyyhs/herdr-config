@@ -69,7 +69,10 @@ Or pick **🤖 Agent buddy** at the top of ⚙: a little buddy that types at its
 The top bar's right side has a group per market, `▎US` and `▎TW` (terminal-style labels):
 its pinned items stay put, the rest take turns in the group's own one-line ticker, which
 slides up to the next one and stays N seconds on each. Indices show their level and the points they moved,
-stocks their price and percent; up green, down red. Click a group to add (`2330`, `AAPL`,
+stocks their price and percent; up green, down red. US stocks trade 23 hours a day, 5 days a week
+(Nasdaq and NYSE Arca, since Dec 6 2026): outside the regular session `▎US` says Overnight,
+Pre-market or After-hours and stocks show their latest extended-hours price (indices keep the
+last close); Closed only in the pause and on weekends. Taiwan says Pre-open or Closed. Click a group to add (`2330`, `AAPL`,
 `.IXIC`), pin/unpin or remove items and set the timing; ↻ refreshes now; + opens a new tab.
 Refreshing is gentle on the TWSE (it blocks callers asking more than ~3 times in 5 s): pinned
 items every N s (≥ 5) while their market is open, ticker items when they come up if older
