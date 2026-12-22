@@ -16,6 +16,7 @@
 //   work-energetic/ work-tired/ work-dying/   while working at 0–25 / 50–75 / 75–100 % of the
 //                  5-hour limit; a style without one types as in work/
 //   rest/          no agent at work, tokens left: a coffee break (a style without one sleeps, idle/)
+//   rest-tired/ rest-dying/   the coffee break at 50–75 / 75–100 % of the 5-hour limit (else rest/)
 //   idle/          asleep: the 5-hour or week limit is used up
 // Any .webp/.gif dropped in those folders joins in.
 //
@@ -31,7 +32,7 @@ const KEY = "loop.bag";
 const CONFIG = "loop.config";
 const DEFAULT_DIR = "Gifs";
 const BUDDY = "mods/jayson-loop/buddy";
-const KINDS = ["work", "work-energetic", "work-tired", "work-dying", "rest", "idle"];
+const KINDS = ["work", "work-energetic", "work-tired", "work-dying", "rest", "rest-tired", "rest-dying", "idle"];
 const LINK = "backgrounds/.loop-folder";
 const STILLS = "backgrounds/.loop-still"; // the paused picture (first frame), regenerated
 const BLOCK = "aespa-loop"; // the layout block this sits in (resized when turned off / on)
@@ -105,15 +106,16 @@ export default class Loop extends View {
   }
 
   // The Agent buddy's folder: asleep when a limit is used up, a coffee break with no agent at
-  // work, and while working, how tired it looks follows the 5-hour limit's use.
+  // work, and how tired it looks follows the 5-hour limit's use — at work and over coffee alike
+  // (rest-tired/, rest-dying/ when the style has them, else rest/).
   buddyKind(mood) {
     const has = (k) => (this.buddy[config().style]?.[k] ?? []).length > 0;
     if (mood === "broke") return "idle";
-    if (mood === "idle") return has("rest") ? "rest" : "idle";
     const w = shared("claude.usage")?.usage?.five_hour;
     const p = Number(w?.utilization_precise ?? w?.utilization);
-    const tier = !isFinite(p) ? "work" : p < 25 ? "work-energetic" : p < 50 ? "work" : p < 75 ? "work-tired" : "work-dying";
-    return has(tier) ? tier : "work";
+    const stage = !isFinite(p) ? "" : p < 25 ? "-energetic" : p < 50 ? "" : p < 75 ? "-tired" : "-dying";
+    if (mood === "idle") return has(`rest${stage}`) ? `rest${stage}` : has("rest") ? "rest" : "idle";
+    return has(`work${stage}`) ? `work${stage}` : "work";
   }
 
   // When the used-up limit comes back: "3:00 PM", or "Mon 3:00 PM" if not today.

@@ -3,7 +3,7 @@
 # buddy's chair or bed stands, right on the mod's caption. Every object is its own layer
 # with a dark sprite outline and 3-tone shading; everything else is magenta (#ff00ff), which
 # make.sh turns transparent so Herdr's sidebar colour shows through.
-# Usage: ruby pixel.rb typing|typing-energetic|typing-tired|typing-dying|rest|sleep <outdir>   (make.sh runs it)
+# Usage: ruby pixel.rb typing|typing-energetic|typing-tired|typing-dying|rest|rest-tired|rest-dying|sleep <outdir>   (make.sh runs it)
 W, H = 108, 78
 C = {
   out: "2b1b2e", o1: "ffb27a", o2: "f2783c", o3: "c2502a",
@@ -212,25 +212,55 @@ def typing(f, mood = :normal)
   ls
 end
 
-# A coffee break: no agent at work, tokens left. Leaning back, eyes shut happily, a mug held
-# up near its face, a sip now and then; the computer sleeps with a moon on its screen. 24 frames.
-def rest(f)
+# A coffee break: no agent at work, tokens left. Leaning back, a mug held up near its face, a sip
+# now and then; the computer sleeps with a moon on its screen. 24 frames. The face keeps the
+# 5-hour limit's mood, so coffee doesn't hide how worn out it is:
+#   :normal (0–50 %) eyes shut happily · :tired (50–75 %) slouched, heavy eyes, dark rings, a sweat drop
+#   :dying (75–100 %) slumped lower, pale, x x eyes, a wobbly mouth, the mug shaking, a gloomy cloud
+def rest(f, mood = :normal)
   ls = [chair_layer, desk_layer]
   ls << monitor_layer(false) { |m| m.rect(63, 40, 1, 5, :moon); m.px(64, 39, :moon); m.px(64, 45, :moon); m.px(65, 39, :moon2); m.px(65, 45, :moon2) }
   ls << keyboard_layer(nil)
   b = (f / 6) % 2; sip = (14..19).cover?(f) ? 2 : 0
+  oy = { normal: 0, tired: 2, dying: 4 }.fetch(mood)
+  hi, mid, lo = mood == :dying ? %i[s1 s2 s3] : %i[o1 o2 o3]
+  y = 37 + b + oy
   body = Layer.new
-  body.rrect(15, 37 + b, 26, 25 - b, :o2, 5); body.shade(:o1, :o3)
-  body.px(19, 40 + b, :wh); body.px(20, 40 + b, :o1); body.px(19, 41 + b, :o1)
-  [29, 35].each { |x| body.px(x, 46 + b, :out); body.px(x + 1, 45 + b, :out); body.px(x + 2, 46 + b, :out) }
-  body.rect(27, 48 + b, 2, 1, :pink); body.rect(37, 48 + b, 2, 1, :pink)
-  body.px(32, 49 + b, :out); body.px(33, 50 + b, :out); body.px(34, 49 + b, :out) unless sip > 0
+  body.rrect(15, y, 26, 62 - y, mid, 5); body.shade(hi, lo)
+  body.px(19, y + 3, :wh); body.px(20, y + 3, hi); body.px(19, y + 4, hi)
+  case mood
+  when :tired # heavy half-shut eyes with dark rings, a flat mouth
+    [29, 35].each { |x| body.rect(x, y + 9, 3, 1, lo); body.rect(x, y + 10, 3, 1, :out); body.rect(x, y + 12, 3, 1, lo) }
+    body.rect(31, y + 14, 3, 1, :out) unless sip > 0
+  when :dying # "x x" eyes and a wobbly mouth
+    [29, 35].each { |ex| [[0, 0], [2, 0], [1, 1], [0, 2], [2, 2]].each { |(sx, sy)| body.px(ex + sx, y + 8 + sy, :out) } }
+    w = (f / 3) % 2
+    [31, 32, 33, 34].each_with_index { |x, i| body.px(x, y + 13 + (i + w) % 2, :out) } unless sip > 0
+  else # eyes shut happily, rosy cheeks, a little smile
+    [29, 35].each { |x| body.px(x, y + 9, :out); body.px(x + 1, y + 8, :out); body.px(x + 2, y + 9, :out) }
+    body.rect(27, y + 11, 2, 1, :pink); body.rect(37, y + 11, 2, 1, :pink)
+    unless sip > 0 then body.px(32, y + 12, :out); body.px(33, y + 13, :out); body.px(34, y + 12, :out) end
+  end
   ls << body.outline
-  legs = Layer.new; legs.rect(30, 61, 3, 7, :o3); legs.rect(35, 61, 3, 7, :o3); ls << legs.outline
-  my = 48 - sip + b
-  far = Layer.new; far.rrect(44, my + 2, 4, 4, :o2, 1); ls << far.shade(:o2, :o3).outline
-  ls << mug_layer(39, my) << steam_layer(40, my - 6, f)
-  near = Layer.new; near.rrect(35, my + 2, 6, 4, :o2, 1); ls << near.shade(:o1, :o3).outline
+  legs = Layer.new; legs.rect(30, 61, 3, 7, lo); legs.rect(35, 61, 3, 7, lo); ls << legs.outline
+  mx = mood == :dying ? [0, 1, 0, -1][f % 4] : 0
+  my = 48 - sip + b + oy
+  far = Layer.new; far.rrect(44 + mx, my + 2, 4, 4, mid, 1); ls << far.shade(mid, lo).outline
+  ls << mug_layer(39 + mx, my) << steam_layer(40 + mx, my - 6, f)
+  near = Layer.new; near.rrect(35 + mx, my + 2, 6, 4, mid, 1); ls << near.shade(hi, lo).outline
+
+  fx = Layer.new
+  if mood != :normal # a sweat drop sliding down
+    sy = y + 4 + (f / 6) % 3
+    fx.px(18, sy, :cb); fx.rect(17, sy + 1, 2, 2, :cb); fx.px(17, sy + 1, :wh)
+  end
+  if mood == :dying # a little grey cloud of gloom drizzling over its head
+    cloud = Layer.new; cy = 29 + oy - (f / 8) % 2
+    cloud.rrect(21, cy, 14, 4, :cx, 2); cloud.rrect(24, cy - 2, 7, 3, :cx, 1)
+    ls << cloud.outline
+    [23, 27, 31].each_with_index { |x, i| fx.px(x, cy + 5 + (f + i * 2) % 4, :cb) }
+  end
+  ls << fx
   ls
 end
 
@@ -273,11 +303,12 @@ def sleep(f) # 24 frames: the same square orange buddy, asleep on a little cushi
   ls
 end
 
-# Scenes: typing, typing-energetic, typing-tired, typing-dying (20 frames), rest, sleep (24).
+# Scenes: typing, typing-energetic, typing-tired, typing-dying (20 frames), rest, rest-tired, rest-dying, sleep (24).
 scene, dir = ARGV
 draw = { "typing" => ->(f) { typing(f) }, "typing-energetic" => ->(f) { typing(f, :energetic) },
          "typing-tired" => ->(f) { typing(f, :tired) }, "typing-dying" => ->(f) { typing(f, :dying) },
-         "rest" => ->(f) { rest(f) }, "sleep" => ->(f) { sleep(f) } }.fetch(scene)
+         "rest" => ->(f) { rest(f) }, "rest-tired" => ->(f) { rest(f, :tired) },
+         "rest-dying" => ->(f) { rest(f, :dying) }, "sleep" => ->(f) { sleep(f) } }.fetch(scene)
 n = scene.start_with?("typing") ? 20 : 24
 flat = ->(fn, k) { k.times.map { |f| fn.(f).each_with_object({}) { |l, g| g.merge!(l.g) } } }
 frames = flat.(draw, n)
